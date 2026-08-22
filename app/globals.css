@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-ground: #12161c;
+  --color-surface: #1a1f27;
+  --color-surface-raised: #222833;
+  --color-hairline: #2e3642;
+  --color-text-primary: #e4e8ee;
+  --color-text-muted: #8a94a6;
+  --color-accent: #4a7cff;
+  --color-approve: #3e8e7e;
+  --color-step-up: #c08a2e;
+  --color-decline: #c0504a;
+  --color-positive: #3e8e7e;
+  --color-negative: #c0504a;
+}
+
+html:not(.dark) {
+  --color-ground: #f4f6f8;
+  --color-surface: #ffffff;
+  --color-surface-raised: #eef1f5;
+  --color-hairline: #d5dbe3;
+  --color-text-primary: #1a1f27;
+  --color-text-muted: #5c6675;
+}
+
+@layer base {
+  html,
+  body {
+    @apply min-h-full bg-ground font-sans text-text-primary antialiased;
+  }
+
+  .font-mono,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
