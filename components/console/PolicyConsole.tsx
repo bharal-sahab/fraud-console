@@ -8,6 +8,9 @@ import { HeadlineStrip } from '@/components/metrics/HeadlineStrip';
 import { loadDataset, DatasetLoadError } from '@/lib/data/loader';
 import type { BaselineKind } from '@/lib/engine/baselines';
 import { usePolicyStore } from '@/store/policyStore';
+import { SegmentPolicyTable } from '@/components/tables/SegmentPolicyTable';
+import { SaveScenario } from '@/components/scenarios/SaveScenario';
+import { CompareScenarios } from '@/components/scenarios/CompareScenarios';
 import { AppShell } from '@/components/layout/AppShell';
 
 function useContainerSize<T extends HTMLElement>() {
@@ -71,6 +74,11 @@ export function PolicyConsole() {
   const waterfall = usePolicyStore((state) => state.waterfall);
   const waterfallCounts = usePolicyStore((state) => state.waterfallCounts);
   const precomputed = usePolicyStore((state) => state.precomputed);
+  const policyName = usePolicyStore((state) => state.policyName);
+  const policyMode = usePolicyStore((state) => state.policyMode);
+  const segmentRows = usePolicyStore((state) => state.segmentRows);
+  const uniformAtSlidersDelta = usePolicyStore((state) => state.uniformAtSlidersDelta);
+  const setPolicyName = usePolicyStore((state) => state.setPolicyName);
   const setReviewThreshold = usePolicyStore((state) => state.setReviewThreshold);
   const setDeclineThreshold = usePolicyStore((state) => state.setDeclineThreshold);
   const setBaselineKind = usePolicyStore((state) => state.setBaselineKind);
@@ -130,15 +138,6 @@ export function PolicyConsole() {
     };
   }, [initializeSegments]);
 
-  const bandCounts =
-    current === null
-      ? { approve: 0, stepUp: 0, decline: 0 }
-      : {
-          approve: current.bands.approve.legitCount + current.bands.approve.fraudCount,
-          stepUp: current.bands.stepUp.legitCount + current.bands.stepUp.fraudCount,
-          decline: current.bands.decline.legitCount + current.bands.decline.fraudCount,
-        };
-
   const baselineSelector = (
     <label className="flex items-center gap-2 text-12 text-text-primary">
       <span className="text-text-muted">Baseline</span>
@@ -157,10 +156,35 @@ export function PolicyConsole() {
     </label>
   );
 
+  const bandCounts =
+    current === null
+      ? { approve: 0, stepUp: 0, decline: 0 }
+      : {
+          approve: current.bands.approve.legitCount + current.bands.approve.fraudCount,
+          stepUp: current.bands.stepUp.legitCount + current.bands.stepUp.fraudCount,
+          decline: current.bands.decline.legitCount + current.bands.decline.fraudCount,
+        };
+
+  const policyNameInput = (
+    <label className="flex items-center gap-2 text-12 text-text-primary">
+      <span className="text-text-muted">Policy name</span>
+      <input
+        type="text"
+        value={policyName}
+        onChange={(event) => setPolicyName(event.target.value)}
+        className="w-40 border border-hairline bg-surface-raised px-2 py-1 text-12 text-text-primary outline-none focus:border-accent"
+        aria-label="Policy name"
+      />
+    </label>
+  );
+
   if (loadState.status === 'loading') {
     return (
       <AppShell
+        policyName={policyNameInput}
         baselineSelector={baselineSelector}
+        saveScenario={<SaveScenario />}
+        compareScenarios={<CompareScenarios />}
         policyControls={<p className="text-12 text-text-muted">Loading dataset…</p>}
         headlineMetrics={<p className="text-12 text-text-muted">Loading metrics…</p>}
       />
@@ -170,7 +194,10 @@ export function PolicyConsole() {
   if (loadState.status === 'error') {
     return (
       <AppShell
+        policyName={policyNameInput}
         baselineSelector={baselineSelector}
+        saveScenario={<SaveScenario />}
+        compareScenarios={<CompareScenarios />}
         policyControls={
           <p className="text-12 text-decline" role="alert">
             {loadState.message}
@@ -190,11 +217,15 @@ export function PolicyConsole() {
     delta === null ||
     waterfall === null ||
     waterfallCounts === null ||
-    precomputed === null
+    precomputed === null ||
+    segmentRows === null
   ) {
     return (
       <AppShell
+        policyName={policyNameInput}
         baselineSelector={baselineSelector}
+        saveScenario={<SaveScenario />}
+        compareScenarios={<CompareScenarios />}
         policyControls={<p className="text-12 text-text-muted">Initializing policy…</p>}
       />
     );
@@ -202,7 +233,10 @@ export function PolicyConsole() {
 
   return (
     <AppShell
+      policyName={policyNameInput}
       baselineSelector={baselineSelector}
+      saveScenario={<SaveScenario />}
+      compareScenarios={<CompareScenarios />}
       policyControls={
         <PolicyControls
           reviewThreshold={reviewThreshold}
@@ -241,6 +275,16 @@ export function PolicyConsole() {
             ) : null}
           </div>
         </ChartFrame>
+      }
+      segmentPolicyTable={
+        <SegmentPolicyTable
+          rows={segmentRows}
+          policyMode={policyMode}
+          reviewThreshold={reviewThreshold}
+          declineThreshold={declineThreshold}
+          segmentationUnlock={precomputed.segmentationUnlock}
+          uniformAtSlidersDelta={uniformAtSlidersDelta}
+        />
       }
     />
   );

@@ -51,3 +51,12 @@ Where the brief was silent or in conflict, the choice and one-sentence rationale
 - **Slider drag User Timing, measured, not inferred.** Chromium 1440×900, 250k artifact loaded, F3/F4 mounted (`svgCount=70`), Decline-above thumb dragged via CDP. User Timing `policy-update` (mark before `evaluatePolicy`, measure after React `useLayoutEffect` commit). Two consecutive runs with F3/F4 live: **p50=2.9ms / 2.8ms, p95=9.9ms / 10.1ms, max=10.0ms / 10.5ms, n=36**. Gate is <16ms.
 - **Response-curve paths are a memoized static layer.** The 1,000-point series and axes do not rebuild on slider ticks; only the current-policy marker moves. Without that split, drag ticks reached 16.1ms.
 - **Metric labels stay sentence case.** §9.3 reserves 11px uppercase + 0.08em tracking for one eyebrow per panel; F1/F2 field labels are 12px sentence case.
+- **Full-frame slider drag (Performance panel cadence), measured.** Chromium 1440×900, 250k artifact, F3/F4 mounted, hard Decline-above drag (80 pointer moves, no 16ms pacing). rAF-to-rAF intervals (includes React commit + chart paint): **n=91, p50=8.3ms, p95=9.3ms, max=15.9ms**. Frames >16.67ms: **0**. Chrome trace `DroppedFrame` events in the recording window: **1**. `DrawFrame`=74, `BeginMainThreadFrame`=92.
+
+## Phase 4
+
+- **Per-segment optimum is a single cut**, same as the global value-optimal baseline. A two-threshold grid per segment is a later search.
+- **Unlock vs best global** is `segment-optimal policy netValue − evaluateValueOptimal netValue`, computed in the engine at load, never hardcoded in the UI.
+- **On this artifact that delta is $1,981.26**, mostly from `card_not_present:high:grocery:established` ($1,173.24 of it). Best global single cut is 996.
+- **Scenarios persist policy, not metrics.** Compare re-runs `evaluatePolicy`. Compare UI is a header dropdown so the three-zone shell stays intact.
+- **Store updates must write mode and overrides**, not only the evaluation snapshot — otherwise Apply segment-optimal would evaluate a segmented policy while the table stayed in uniform.

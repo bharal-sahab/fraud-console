@@ -35,19 +35,27 @@ function Slot({ name }: { name: string }) {
 }
 
 export type AppShellProps = {
+  policyName?: ReactNode;
   baselineSelector?: ReactNode;
+  saveScenario?: ReactNode;
+  compareScenarios?: ReactNode;
   policyControls?: ReactNode;
   headlineMetrics?: ReactNode;
   moneyBridge?: ReactNode;
   responseCurve?: ReactNode;
+  segmentPolicyTable?: ReactNode;
 };
 
 export function AppShell({
+  policyName,
   baselineSelector,
+  saveScenario,
+  compareScenarios,
   policyControls,
   headlineMetrics,
   moneyBridge,
   responseCurve,
+  segmentPolicyTable,
 }: AppShellProps = {}) {
   return (
     <div className="min-h-screen min-w-[1280px] bg-ground text-text-primary max-[1279px]:min-w-0">
@@ -58,10 +66,10 @@ export function AppShell({
         <span className="h-5 w-0.5 shrink-0 bg-accent" aria-hidden="true" />
         <p className="text-14 font-medium">Fraud decisioning console</p>
         <nav aria-label="Policy actions" className="ml-auto flex items-center gap-3">
-          <Slot name="Policy name" />
+          {policyName ?? <Slot name="Policy name" />}
           {baselineSelector ?? <Slot name="Baseline" />}
-          <Slot name="Save scenario" />
-          <Slot name="Compare" />
+          {saveScenario ?? <Slot name="Save scenario" />}
+          {compareScenarios ?? <Slot name="Compare" />}
         </nav>
       </header>
 
@@ -97,7 +105,7 @@ export function AppShell({
             {responseCurve}
           </Panel>
           <Panel eyebrow="Segment policy" label="Segment policy">
-            <Slot name="Segment policy table" />
+            {segmentPolicyTable ?? <Slot name="Segment policy table" />}
           </Panel>
         </main>
 

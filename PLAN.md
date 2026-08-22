@@ -457,4 +457,87 @@ Instrument the decline setter path with `performance.mark('policy-update-start')
 
 Do not start Phase 4. No F5–F9 behaviour.
 
+---
+
+## Phase 4 — Segmentation (F5–F6)
+
+Judgement here. `implementer` writes engine helpers + table + scenarios. **No component may compute economics.** Read BRIEF §9 before any className.
+
+Score scale remains **[0, 999]**. Existing `resolveRuleForSegment` (most specific wins, `global` fallback) is the resolver — do not invent a second one.
+
+### Decisions already made (log in `DECISIONS.md`)
+
+- **Per-segment optimum is a single cut** (`review = decline = t`), matching the global value-optimal baseline. Two-threshold search per segment is out of scope this phase.
+- **Unlock figure** is `evaluatePolicy(segment-optimal policy) − evaluateValueOptimal(global)`. Compute it in the engine at load. Do not hardcode a dollar amount.
+- **Uniform vs segmented toggle** is live policy: Uniform = global rule only (current F1 sliders). Segmented = global rule + per-atomic-segment overrides. Editing a row writes an override and switches to segmented if needed.
+- Scenarios persist the **policy** (name, global pair, overrides, mode), not cached metrics. Re-evaluate on compare.
+
+### Engine (`lib/engine/`)
+
+| File | Purpose |
+| --- | --- |
+| `segments.ts` | Pure helpers. `segmentVolume` / `segmentFraudRate` from prefix totals. `evaluateSegment` = `evaluatePolicy([segment], policy)`. `segmentOptimalCuts(segments)` — for each atomic segment, sweep `t=0..999` single-cut, keep max netValue. `segmentOptimalPolicy(cuts)` — one rule per segment id. `segmentationUnlock(segments)` — `{ uniform, segmented, delta, perSegment, topSegmentId }` where `delta = segmented.netValue - uniform.netValue` and `uniform` is `evaluateValueOptimal`. |
+| `__tests__/segments.test.ts` | Hand-computed 2-segment fixture: a global rule vs an override on one segment must change netValue and match `evaluateNaive` on the same rows. Unlock delta on that fixture is non-zero and equals the sum of per-segment (local-opt − global-opt) contributions. |
+
+Also export whatever the table needs as a row DTO from the engine (`id`, `n`, `fraudRate`, `reviewThreshold`, `declineThreshold`, `netValue`, `confrontation`) given `(segments, policy)`. Components only format.
+
+### Store
+
+Extend `store/policyStore.ts`:
+
+- `overrides: Record<string, { reviewThreshold: number; declineThreshold: number }>`
+- `policyMode: 'uniform' | 'segmented'`
+- `setSegmentThresholds(segmentId, review, decline)` — clamp, `review ≤ decline`, set override, mode=`segmented`
+- `clearSegmentOverride(segmentId)`
+- `applySegmentOptimal()` — set overrides from precomputed cuts, mode=`segmented`
+- `setPolicyMode(mode)`
+- Policy builder: uniform → `globalRulePolicy(name, review, decline)`; segmented → that plus one rule per override (atomic ids). Always include the global rule so unmatched rows inherit.
+- Slider tick still **one** `evaluatePolicy` of the built policy. Do not resweep 1000×S on drag.
+- Precompute at `initializeSegments`: existing baselines + `segmentationUnlock` + per-segment cuts.
+
+### F5 — `components/tables/SegmentPolicyTable.tsx`
+
+Rows = **atomic** segments (`channel:amountBand:mccGroup:tenureBand`). Sort by volume descending.
+
+Columns: segment id (sentence case labels you derive from the id, not raw dumping if you can split on `:`), volume, fraud rate, review threshold, decline threshold, net value contribution, confrontation.
+
+- Threshold cells editable only when mode is segmented (numeric inputs, same clamp as F1, IBM Plex Mono tabular-nums).
+- Uniform mode: show the resolved global pair, read-only.
+- Toggle **Uniform / Segmented** above the table.
+- Callout (the product argument): **"Segmentation unlocks {formatCurrencyFull(delta)} versus the best single global threshold ({t})."** Values from `segmentationUnlock`, not live slider delta.
+- Button **Apply segment-optimal thresholds** calls `applySegmentOptimal`.
+- Live delta vs uniform for the *current* sliders may be shown as a secondary line ("This policy vs uniform at these sliders") from `metricDelta` — still engine-sourced.
+- Empty F5 slot in AppShell is replaced. F7–F9 stay labelled slots.
+
+Do not render a mock dollar figure. If unlock is $0 that would be a gate fail — on this artifact it is not.
+
+### F6 — scenarios
+
+| File | Purpose |
+| --- | --- |
+| `store/scenarioStorage.ts` | `load/save` `localStorage` key `fraud-console.scenarios.v1`. Schema: `{ id, name, savedAt, reviewThreshold, declineThreshold, overrides, policyMode }[]`. Swallow quota errors with a named message. |
+| `components/scenarios/SaveScenario.tsx` | Header control. Name field + Save. Writes current policy. |
+| `components/scenarios/CompareScenarios.tsx` | Pick two saved scenarios. Side-by-side metrics (same F2 set) + signed delta column (`▲`/`▼`, colour + glyph). Re-evaluate both through `evaluatePolicy`. Persist list across reload. |
+
+Wire Save / Compare into the existing AppShell header slots. Policy name: a text input bound to `policy.name` (default `"Current policy"`).
+
+### Styling (BRIEF §9 — required)
+
+Same tokens as Phase 3. No Tailwind palette. Table: dense, hairline rows, `font-mono tabular-nums` on every number. Eyebrow remains "Segment policy". One accent usage: the active Uniform/Segmented control. No new chart libraries.
+
+### Tests
+
+- Engine 2-segment override fixture (see above) + naive match.
+- `segmentationUnlock` delta non-zero on a constructed fixture (do not require loading `dataset.json` in the unit test; the orchestrator already measured the 250k figure).
+- Segment table: changing a decline input calls `setSegmentThresholds`.
+- Scenarios: save then load round-trips from a mock `localStorage`; compare delta equals `metricDelta` of the two evaluated policies.
+- `npm run lint && npm run test` green. Engine coverage still 90%.
+
+### Gate
+
+Per-segment overrides produce a different and **correct** net value (matches naive/prefix). Uniform/segmented delta is non-zero and equals the engine unlock figure. F5 and F6 visible on the loaded artifact. F7–F9 still empty slots.
+
+Do not start Phase 5. No F7–F9 behaviour.
+
+
 
