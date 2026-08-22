@@ -10,6 +10,12 @@
 !.yarn/releases
 !.yarn/versions
 
+# python
+.venv/
+__pycache__/
+*.py[cod]
+data/raw/creditcard.csv
+
 # testing
 /coverage
 

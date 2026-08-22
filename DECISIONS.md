@@ -17,3 +17,17 @@ Where the brief was silent or in conflict, the choice and one-sentence rationale
 - **Vitest 4 needs an explicit oxc JSX runtime.** npm installed Vitest 4.1, which transforms with oxc rather than esbuild; `esbuild.jsx` is ignored, so tests set `oxc.jsx.runtime: 'automatic'` instead of adding `@vitejs/plugin-react`.
 - **Vitest config is `.mts`.** Vitest 4 warned that `vitest.config.ts` was loaded as CJS despite ESM syntax; renaming removes the warning so the zero-warning gate is literal.
 - **Implementer subagent aborted on launch.** Phase 0 shell, tokens, and the AppShell test were written by the orchestrator (Grok 4.6) after the Composer 2.5 Task invocation failed to start; the split is restored from Phase 1.
+
+## Phase 1
+
+- **Python 3.10, not 3.11.** The brief names 3.11; this machine has 3.10.13 and no `uv`. A `.venv` + pinned `requirements.txt` is the brief’s fallback, and 3.10 runs the same sklearn we need.
+- **Score window is 250k rows; 90 days is the world.** §6.2 says 250k across 90 days; §5 says aggregates cover 250k. The last 20 days are sized to 250k and are what we score and serve; the first 70 days are extra history at the same rate so the temporal split and trailing features are real.
+- **Atomic segments = channel × amount band × MCC × tenure.** That partition lets a later policy resolver apply “most specific rule wins” without overlapping prefix arrays. Amount cuts: low < $25 (testing), mid $25–$200, high > $200. New = tenure < 90 days.
+- **No global prefix-array copy.** A global threshold is the sum of per-segment O(log n) lookups, which is the O(S log n) the brief asked for and keeps the artifact under 12MB.
+- **Prefix arrays are length n, inclusive.** `cumFraudCount[i]` is fraud in `scores[0]..=scores[i]` after sorting by score descending, so a binary search for the last `score >= t` is a single index lookup.
+- **Contributions use scaler-aware β.** Sklearn coefficients are on standardised features; stored contribution is `coef_j / std_j * (x_ij - mean_j)` so it matches the brief’s `β_j × (x_ij − x̄_j)` on the raw scale.
+- **Commit the generated artifact.** Vercel cannot run Python; the static export needs `public/data/dataset.json` in the repo.
+- **Zod lives in `lib/data/schema.ts`, not in `scripts/`.** The JSON contract is a data-modelling decision; the Python pipeline must emit that shape. `npm run data:build` runs the schema test after emit.
+- **Calibration is a binary search on a difficulty scalar.** The pipeline maps difficulty to `label_noise`, `feature_overlap`, and `signal_strength`, prints AUC each iteration, and stops in-band. The world is built once per run; knobs are applied on top so iterations are affordable.
+- **Label noise preserves the 0.35% base rate.** Fraud/genuine flips are symmetric inside the score window rather than a fraction of all rows, so the rate gate does not fight the AUC gate.
+- **Pin `zod@3.24.2`.** The stack names Zod but not a major; v3 is the contract `schema.ts` is written against.
