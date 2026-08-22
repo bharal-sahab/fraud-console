@@ -31,3 +31,13 @@ Where the brief was silent or in conflict, the choice and one-sentence rationale
 - **Calibration is a binary search on a difficulty scalar.** The pipeline maps difficulty to `label_noise`, `feature_overlap`, and `signal_strength`, prints AUC each iteration, and stops in-band. The world is built once per run; knobs are applied on top so iterations are affordable.
 - **Label noise preserves the 0.35% base rate.** Fraud/genuine flips are symmetric inside the score window rather than a fraction of all rows, so the rate gate does not fight the AUC gate.
 - **Pin `zod@3.24.2`.** The stack names Zod but not a major; v3 is the contract `schema.ts` is written against.
+- **CNP 2.45× vs the 4× brief target is an accepted deviation.** The generator still assigns true fraud at ~4× CNP vs CP; `feature_overlap` then reassigns channel on a slice of fraud rows, so the served artifact is 0.532% / 0.218% = 2.45×. Recalibrating to restore 4× would be a new model, which this scoring-transform change forbids.
+- **No isolated ablation of the AUC drop.** Iteration 1→2 moved `label_noise`, `feature_overlap`, and `signal_strength` together (0 / 0 / 1.0 → 0.24 / 0.44 / 0.675). The 1.0000 → 0.8827 drop is the joint effect; there is no per-knob measurement.
+- **Integer `risk_score` in [0, 999].** Clipped log-odds failed the §6.4 spread checks (213 occupied values, IQR 7, max share 8.27%), so the artifact uses percentile-rank scaling as the brief’s fallback. AUC stays 0.8827 on probability; prefix arrays store the integer score. Knobs stay locked; `--skip-calibration` avoids rediscovering them.
+
+## Phase 2
+
+- **No-controls is a dedicated evaluate-all-approve path**, not an illegal threshold of 1000. Thresholds are closed on [0,999]; approve-everything is a separate baseline function.
+- **Value-optimal sweep uses a single cut** (`review = decline = t`) so it is comparable to the naive-500 strawman. A two-threshold optimum is a later search, not this baseline.
+- **Confrontation is `+Infinity` when fraud declined is 0 and genuine declined is >0**, and `0` when both are 0 — division by zero would otherwise NaN the UI.
+- **`@vitest/coverage-v8`** is added so the >90% statements gate is a measured number, not a guess. The stack names Vitest; the coverage plugin is how Vitest measures.

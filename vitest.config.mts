@@ -19,5 +19,13 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['**/*.{test,spec}.{ts,tsx}'],
     exclude: ['node_modules', '.next', 'out'],
+    coverage: {
+      provider: 'v8',
+      include: ['lib/engine/**/*.ts'],
+      exclude: ['lib/engine/__tests__/**'],
+      thresholds: {
+        statements: 90,
+      },
+    },
   },
 });

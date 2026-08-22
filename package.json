@@ -7,11 +7,11 @@
     "build": "next build --turbopack",
     "start": "next start",
     "lint": "eslint . --max-warnings 0",
-    "test": "vitest run",
+    "test": "vitest run --coverage",
     "test:watch": "vitest",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "data:build": "sh -c 'if [ ! -x .venv/bin/python ]; then python3 -m venv .venv; fi; .venv/bin/pip install -q -r scripts/requirements.txt && .venv/bin/python scripts/prepare_data.py --seed=42 --source=auto && npx vitest run lib/data/schema.test.ts'"
+    "data:build": "sh -c 'if [ ! -x .venv/bin/python ]; then python3 -m venv .venv; fi; .venv/bin/pip install -q -r scripts/requirements.txt && .venv/bin/python scripts/prepare_data.py --seed=42 --source=auto --skip-calibration && npx vitest run lib/data/schema.test.ts'"
   },
   "dependencies": {
     "next": "15.5.23",
@@ -26,6 +26,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "^4.1.11",
     "autoprefixer": "^10.5.4",
     "eslint": "^9",
     "eslint-config-next": "15.5.23",

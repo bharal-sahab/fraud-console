@@ -58,6 +58,14 @@ class HoldoutMetrics:
     confusion: dict[str, int]
 
 
+# Locked from the seed=42 calibration search (difficulty 0.5). Do not rediscover.
+LOCKED_SYNTHETIC_KNOBS = SyntheticKnobs(
+    label_noise=0.24,
+    feature_overlap=0.44,
+    signal_strength=0.675,
+)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build fraud decisioning dataset artifact")
     parser.add_argument("--seed", type=int, default=42)
@@ -66,6 +74,11 @@ def parse_args() -> argparse.Namespace:
         choices=["synthetic", "ulb", "auto"],
         default="auto",
         help="Data source (default: auto)",
+    )
+    parser.add_argument(
+        "--skip-calibration",
+        action="store_true",
+        help="Reuse locked knobs from the seed=42 search instead of re-running the loop",
     )
     return parser.parse_args()
 
@@ -146,6 +159,81 @@ def predict_scores(model: ModelBundle, x: np.ndarray) -> np.ndarray:
     return model.clf.predict_proba(x_scaled)[:, 1]
 
 
+def _spread_stats(scores: np.ndarray) -> dict[str, float]:
+    n = int(scores.size)
+    _unique, counts = np.unique(scores, return_counts=True)
+    occupied = int(_unique.size)
+    max_share = float(counts.max() / n)
+    q25, q75 = np.percentile(scores.astype(np.float64), [25.0, 75.0])
+    iqr = float(q75 - q25)
+    return {"occupied": occupied, "iqr": iqr, "max_share": max_share, "n": n}
+
+
+def _spread_ok(stats: dict[str, float]) -> bool:
+    return (
+        stats["max_share"] <= 0.05
+        and stats["iqr"] >= 100.0
+        and stats["occupied"] >= 400
+    )
+
+
+def _print_score_histogram(scores: np.ndarray, method: str, stats: dict[str, float]) -> None:
+    print(
+        f"SCORE_SPREAD method={method} occupied={int(stats['occupied'])}/1000 "
+        f"iqr={stats['iqr']:.1f} max_share={stats['max_share'] * 100:.2f}%"
+    )
+    edges = list(range(0, 1000, 100)) + [1000]
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        if hi == 1000:
+            count = int(np.sum((scores >= lo) & (scores <= 999)))
+            label = f"[{lo},999]"
+        else:
+            count = int(np.sum((scores >= lo) & (scores < hi)))
+            label = f"[{lo},{hi})"
+        print(f"SCORE_HIST {label} n={count} share={count / scores.size * 100:.2f}%")
+
+
+def log_odds_risk_scores(probabilities: np.ndarray) -> np.ndarray:
+    p = np.clip(probabilities.astype(np.float64), 1e-15, 1.0 - 1e-15)
+    logit = np.log(p / (1.0 - p))
+    lo = float(np.percentile(logit, 0.1))
+    hi = float(np.percentile(logit, 99.9))
+    if hi <= lo:
+        raise RuntimeError("Logit range collapsed; cannot scale to [0, 999]")
+    clipped = np.clip(logit, lo, hi)
+    scores = np.rint(999.0 * (clipped - lo) / (hi - lo)).astype(np.int32)
+    return np.clip(scores, 0, 999)
+
+
+def percentile_rank_risk_scores(probabilities: np.ndarray) -> np.ndarray:
+    n = int(probabilities.size)
+    order = np.argsort(probabilities, kind="mergesort")
+    ranks = np.empty(n, dtype=np.float64)
+    ranks[order] = np.linspace(0.0, 1.0, n)
+    return np.clip(np.rint(999.0 * ranks).astype(np.int32), 0, 999)
+
+
+def to_risk_scores(probabilities: np.ndarray) -> tuple[np.ndarray, str, dict[str, float]]:
+    scores = log_odds_risk_scores(probabilities)
+    stats = _spread_stats(scores)
+    method = "log_odds"
+    if not _spread_ok(stats):
+        print(
+            "SCORE_SPREAD log_odds failed checks "
+            f"(occupied={int(stats['occupied'])} iqr={stats['iqr']:.1f} "
+            f"max_share={stats['max_share'] * 100:.2f}%) — falling back to percentile_rank"
+        )
+        scores = percentile_rank_risk_scores(probabilities)
+        stats = _spread_stats(scores)
+        method = "percentile_rank"
+    if not _spread_ok(stats):
+        raise RuntimeError(
+            f"Score spread still failing after {method}: occupied={int(stats['occupied'])} "
+            f"iqr={stats['iqr']:.1f} max_share={stats['max_share'] * 100:.2f}%"
+        )
+    return scores, method, stats
+
+
 def evaluate_holdout(
     y_true: np.ndarray,
     scores: np.ndarray,
@@ -219,7 +307,7 @@ def build_segments(score_df: pd.DataFrame) -> list[dict]:
     segments: list[dict] = []
     score_df = score_df.copy()
     score_df["segment_id"] = assign_segment_ids(score_df)
-    score_df["score"] = score_df["score"].round(5)
+    score_df["score"] = score_df["score"].astype(np.int32)
     score_df["amount"] = score_df["amount"].round(2)
 
     for seg_id, group in score_df.groupby("segment_id", sort=True):
@@ -232,7 +320,7 @@ def build_segments(score_df: pd.DataFrame) -> list[dict]:
         fraud = group["is_fraud"].to_numpy(dtype=np.int64)
         legit = 1 - fraud
         amounts = group["amount"].to_numpy(dtype=np.float64)
-        scores = group["score"].to_numpy(dtype=np.float64)
+        scores = group["score"].to_numpy(dtype=np.int32)
 
         segments.append(
             {
@@ -304,7 +392,7 @@ def build_detail(
         "is_new_merchant": detail_df["is_new_merchant"].astype(int).tolist(),
         "hour_of_day": detail_df["hour_of_day"].astype(int).tolist(),
         "is_cross_border": detail_df["is_cross_border"].astype(int).tolist(),
-        "score": detail_df["score"].round(5).tolist(),
+        "score": detail_df["score"].astype(int).tolist(),
         "weight": [float(w) for w in weights],
         "contrib_features": cf,
         "contrib_values": cv,
@@ -318,6 +406,10 @@ def write_model_card(
     n_detail: int,
     n_train: int,
     source: str,
+    score_method: str,
+    spread: dict[str, float],
+    median_confusion: dict[str, int],
+    median_score: int,
 ) -> None:
     MODEL_CARD_PATH.parent.mkdir(parents=True, exist_ok=True)
     lines = [
@@ -335,12 +427,26 @@ def write_model_card(
         f"- **Score rows:** {n_score:,}",
         f"- **Detail sample rows:** {n_detail:,}",
         "",
-        "## Confusion matrix at threshold 0.5",
+        "## Risk score",
+        "",
+        f"- **Method:** `{score_method}` (integer in [0, 999])",
+        f"- **Occupied values:** {int(spread['occupied'])} / 1000",
+        f"- **IQR span:** {spread['iqr']:.1f} score points",
+        f"- **Largest single-value share:** {spread['max_share'] * 100:.2f}%",
+        "",
+        "## Confusion matrix at probability 0.5 (model identity)",
         "",
         "| | Predicted fraud | Predicted genuine |",
         "| --- | ---: | ---: |",
         f"| Actual fraud | {metrics.confusion['tp']:,} | {metrics.confusion['fn']:,} |",
         f"| Actual genuine | {metrics.confusion['fp']:,} | {metrics.confusion['tn']:,} |",
+        "",
+        f"## Confusion matrix at median risk score ({median_score})",
+        "",
+        "| | Predicted fraud | Predicted genuine |",
+        "| --- | ---: | ---: |",
+        f"| Actual fraud | {median_confusion['tp']:,} | {median_confusion['fn']:,} |",
+        f"| Actual genuine | {median_confusion['fp']:,} | {median_confusion['tn']:,} |",
         "",
         "## Coefficients (standardised features)",
         "",
@@ -356,7 +462,7 @@ def write_model_card(
             "## Prefix arrays",
             "",
             "Per-segment arrays are length *n* where `cumFraudCount[i]` counts fraud among "
-            "the first *i+1* rows after sorting by score descending within the segment.",
+            "the first *i+1* rows after sorting by integer risk_score descending within the segment.",
             "",
         ]
     )
@@ -440,16 +546,27 @@ def _quick_holdout_metrics(df: pd.DataFrame) -> HoldoutMetrics:
     return evaluate_holdout(y_score, scores)
 
 
-def run_pipeline(seed: int, source: str) -> None:
+def run_pipeline(seed: int, source: str, skip_calibration: bool) -> None:
     active, ulb_available = resolve_source(source)
 
     if active == "synthetic":
-        df, knobs, cal_iters, _base = calibrate_synthetic(seed)
-        print(
-            f"CALIBRATION locked label_noise={knobs.label_noise:.4f} "
-            f"feature_overlap={knobs.feature_overlap:.4f} "
-            f"signal_strength={knobs.signal_strength:.4f} after {cal_iters} iteration(s)"
-        )
+        if skip_calibration:
+            base = SyntheticSource(seed).build_base()
+            knobs = LOCKED_SYNTHETIC_KNOBS
+            df = SyntheticSource(seed).materialize(base, knobs)
+            cal_iters = 0
+            print(
+                "CALIBRATION skipped — locked knobs from seed=42 search "
+                f"label_noise={knobs.label_noise:.4f} feature_overlap={knobs.feature_overlap:.4f} "
+                f"signal_strength={knobs.signal_strength:.4f}"
+            )
+        else:
+            df, knobs, cal_iters, _base = calibrate_synthetic(seed)
+            print(
+                f"CALIBRATION locked label_noise={knobs.label_noise:.4f} "
+                f"feature_overlap={knobs.feature_overlap:.4f} "
+                f"signal_strength={knobs.signal_strength:.4f} after {cal_iters} iteration(s)"
+            )
         feature_fn = synthetic_feature_frame
     else:
         df = ULBSource(ROOT / "data/raw/creditcard.csv").load()
@@ -471,15 +588,23 @@ def run_pipeline(seed: int, source: str) -> None:
     y_score = score_df["is_fraud"].to_numpy()
 
     model = train_model(x_train, y_train, feature_names)
-    scores = predict_scores(model, x_score)
-    metrics = evaluate_holdout(y_score, scores)
+    probabilities = predict_scores(model, x_score)
+    metrics = evaluate_holdout(y_score, probabilities)
 
     if not (0.88 <= metrics.auc <= 0.94):
         raise RuntimeError(
             f"Final holdout AUC {metrics.auc:.4f} outside [0.88, 0.94] — rebuild required"
         )
 
-    score_df["score"] = scores
+    risk_scores, score_method, spread = to_risk_scores(probabilities)
+    _print_score_histogram(risk_scores, score_method, spread)
+    median_score = int(np.median(risk_scores))
+    tn, fp, fn, tp = confusion_matrix(
+        y_score, (risk_scores >= median_score).astype(np.int8), labels=[0, 1]
+    ).ravel()
+    median_confusion = {"tp": int(tp), "fp": int(fp), "tn": int(tn), "fn": int(fn)}
+
+    score_df["score"] = risk_scores
     contrib_names, contrib_vals = compute_contributions(model, x_score)
     segments = build_segments(score_df)
     detail = build_detail(score_df, contrib_names, contrib_vals, seed)
@@ -501,6 +626,10 @@ def run_pipeline(seed: int, source: str) -> None:
             "featureMeans": [float(m) for m in model.mean],
             "featureStds": [float(s) for s in model.scale],
             "confusionAt05": metrics.confusion,
+            "scoreMethod": score_method,
+            "scoreOccupied": int(spread["occupied"]),
+            "scoreIqr": round(spread["iqr"], 2),
+            "scoreMaxShare": round(spread["max_share"], 6),
         },
         "segments": segments,
         "detail": detail,
@@ -524,12 +653,23 @@ def run_pipeline(seed: int, source: str) -> None:
             f"Artifact size {mb:.2f} MB exceeds budget of {ARTIFACT_BUDGET / (1024 * 1024):.0f} MB"
         )
 
-    write_model_card(metrics, model, n_score, DETAIL_ROWS, n_train, active)
+    write_model_card(
+        metrics,
+        model,
+        n_score,
+        DETAIL_ROWS,
+        n_train,
+        active,
+        score_method,
+        spread,
+        median_confusion,
+        median_score,
+    )
 
 
 def main() -> None:
     args = parse_args()
-    run_pipeline(args.seed, args.source)
+    run_pipeline(args.seed, args.source, args.skip_calibration)
 
 
 if __name__ == "__main__":

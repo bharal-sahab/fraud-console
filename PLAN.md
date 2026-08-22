@@ -157,7 +157,9 @@ Sort each segment by `score` **descending**. Prefix counts are inclusive of the 
 
 Omit empty segments.
 
-Round `scores` to 5 decimal places, amounts to 2, before JSON.
+Round `scores` as integers in [0, 999] (clipped log-odds; see BRIEF §6.4). Amounts still round to 2.
+
+If log-odds fails the three spread checks, fall back to percentile-rank and record the method in `docs/model_card.md`. Do not retrain or recalibrate; use `--skip-calibration` with the locked knobs from the seed=42 search.
 
 ### Detail sample
 
@@ -180,3 +182,177 @@ npm run data:build
 Must print AUC in [0.88, 0.94], base rate within 0.05pp of 0.35%, write `public/data/dataset.json`, and pass Zod via `lib/data/schema.test.ts`.
 
 Do not start Phase 2.
+
+---
+
+## Phase 2 — Decisioning engine
+
+Judgement stays here. `implementer` writes `lib/engine/**`. No React. No I/O. No `any`.
+
+Score scale is the integer `risk_score` in **[0, 999]** from Phase 1. Do not threshold on probability.
+
+### Files
+
+| File | Purpose |
+| --- | --- |
+| `lib/engine/assumptions.ts` | `DEFAULT_ASSUMPTIONS` + comments citing why each default. Only economic constants. |
+| `lib/engine/score.ts` | `SCORE_MIN = 0`, `SCORE_MAX = 999`, `NAIVE_THRESHOLD = 500`. |
+| `lib/engine/policy.ts` | `Rule`, `Policy`, `assertValidRule` (throws if review > decline, or either outside [0,999]). |
+| `lib/engine/decide.ts` | `decide(score, rule) → 'APPROVE' \| 'STEP_UP' \| 'DECLINE'`. Most-specific rule resolver. |
+| `lib/engine/economics.ts` | Expected ledger value for one (truth, decision, amount). Comment on foregone interchange. |
+| `lib/engine/prefix.ts` | Binary search on descending scores; band aggregates; `evaluatePolicy` via prefix sums. |
+| `lib/engine/metrics.ts` | Headline + secondary metrics from band totals. |
+| `lib/engine/baselines.ts` | No-controls, naive-500, value-optimal sweep (review=decline=t), current. |
+| `lib/engine/naive.ts` | Full-scan evaluator used only by tests (still pure, still in engine). |
+| `lib/engine/__tests__/ledger.fixture.test.ts` | Hand-computed 10-txn fixture. |
+| `lib/engine/__tests__/boundaries.test.ts` | 0, 999, review==decline, review>decline. |
+| `lib/engine/__tests__/prefix.property.test.ts` | **1000 random thresholds vs naive scan. Mandatory. Not optional.** |
+| `lib/engine/__tests__/monotonicity.test.ts` | Fraud loss ↑, false-decline count ↓ as decline threshold rises. |
+| `lib/engine/__tests__/baselines.test.ts` | No-controls identity. |
+
+Playwright is Phase 6. Do not add it.
+
+### Assumptions (`DEFAULT_ASSUMPTIONS`)
+
+Use BRIEF §7.3 defaults. Comment, one line each:
+
+- `interchangeRate` 0.015 — typical US consumer interchange, not a measured book.
+- `disputeOpsCost` 25 — ops to run a fraud dispute, independent of amount.
+- `falseDeclineRelationshipCost` 8 — the thesis dial; includes foregone interchange so it is not added again on genuine declines.
+- `abandonmentRelationshipCost` 2 — softer relationship hit for an abandoned challenge.
+- `stepUpOpsCost` 0.10 — 3DS challenge issuance.
+- `stepUpCompletionLegit` 0.75 — genuine customers who finish the challenge.
+- `stepUpCompletionFraud` 0.05 — fraudsters who defeat it.
+
+No other file may contain these numbers.
+
+### Decision
+
+```
+s < reviewThreshold            → APPROVE
+reviewThreshold ≤ s < decline  → STEP_UP
+s ≥ declineThreshold           → DECLINE
+```
+
+`review > decline` throws. `review === decline` is valid: step-up band has width 0.
+
+Rule matching: `global` matches every atomic segment. Otherwise a rule matches segment `id` if `id === rule.segmentId` or `id.startsWith(rule.segmentId + ':')`. Specificity = number of `:` in segmentId plus one, `global` = 0. Highest specificity wins. Tie: throw.
+
+### Prefix evaluation
+
+Each segment is sorted **score descending**. `cumFraudCount[i]` = fraud in `scores[0]..=scores[i]`.
+
+`prefixIndex(scores, t)` = last index `i` with `scores[i] >= t`, or `-1` if none. Binary search. `O(log n)`.
+
+`prefixAt(seg, t)` = zeros if index -1, else the four cum arrays at that index.
+
+Bands for a rule `(R, D)`:
+
+- decline = `prefixAt(D)`
+- step-up = `prefixAt(R) − prefixAt(D)`
+- approve = `totals − prefixAt(R)`
+
+Evaluate every atomic segment with its resolved rule; sum bands; then metrics. A global policy is the sum of per-segment lookups at the same `(R, D)`.
+
+### Expected ledger (deterministic, not sampled)
+
+Let `a` be amount, `A` the assumptions.
+
+Genuine approve: `+ a * interchangeRate`
+Genuine step-up: `stepUpCompletionLegit * (a * interchangeRate - stepUpOpsCost) + (1 - stepUpCompletionLegit) * (-stepUpOpsCost - abandonmentRelationshipCost)`
+Genuine decline: `- falseDeclineRelationshipCost`  // foregone interchange is inside this number — do not subtract interchange again
+Fraud approve: `- a - disputeOpsCost`
+Fraud step-up: `stepUpCompletionFraud * (-a - disputeOpsCost - stepUpOpsCost) + (1 - stepUpCompletionFraud) * (-stepUpOpsCost)`
+Fraud decline: `0`
+
+Prefix form: apply those linear formulas to band counts/amounts (legitAmount, fraudAmount, legitCount, fraudCount).
+
+### Metrics
+
+- `netValue` — sum of expected ledger
+- `fraudLoss` — fraud dollars that got through: `fraudAmount_approve + stepUpCompletionFraud * fraudAmount_stepup`
+- `fraudLossBps` — `fraudLoss / approvedVolume * 10000`, or 0 if volume 0
+- `approvedVolume` — `legitAmount_approve + stepUpCompletionLegit * legitAmount_stepup + fraudAmount_approve + stepUpCompletionFraud * fraudAmount_stepup`
+- `falseDeclineCost` — `falseDeclineRelationshipCost * legitCount_decline`
+- `falseDeclineCount` — `legitCount_decline`
+- `approvalRate` — `legitCount_approve / (legitCount_approve+stepup+decline)`, 0 if no genuine
+- `confrontation` — `falseDeclineCount / trueDeclineCount` (`trueDeclineCount` = fraudCount_decline). `+Infinity` if denominator 0 and numerator > 0; `0` if both 0
+- detection rate by value and by count; precision at decline; step-up rate; expected abandonment count = `(1 - stepUpCompletionLegit) * legitCount_stepup`
+- waterfall components from no-controls to current (fraud loss avoided, false decline cost, step-up ops, abandonment)
+
+### Baselines
+
+- **No controls:** review=0, decline=0? No — approve everything means decline and review above 1000, i.e. `review=1000` is invalid. Encode as `reviewThreshold = 1000` not allowed. Use `review=SCORE_MAX+1` internally **or** a dedicated `evaluateApproveAll` that puts every row in approve. Dedicated function, no illegal threshold.
+- **Naive:** one global cut, `review = decline = 500`.
+- **Value-optimal global:** sweep `t = 0..999`, policy `review = decline = t` (no step-up band), pick `t` maximising netValue. Deterministic; if ties, smallest `t`.
+- **Current:** caller-supplied policy.
+
+Deltas: current minus selected baseline, every headline metric.
+
+### Hand-computed fixture (copy into the test comments)
+
+Assumptions = defaults. Policy `review=300`, `decline=700`.
+
+| # | fraud | amount | score | decision |
+| --- | --- | ---: | ---: | --- |
+| 1 | 0 | 100 | 100 | APPROVE |
+| 2 | 0 | 200 | 200 | APPROVE |
+| 3 | 0 | 80 | 400 | STEP_UP |
+| 4 | 0 | 40 | 500 | STEP_UP |
+| 5 | 0 | 50 | 800 | DECLINE |
+| 6 | 0 | 30 | 900 | DECLINE |
+| 7 | 1 | 1000 | 50 | APPROVE |
+| 8 | 1 | 15 | 450 | STEP_UP |
+| 9 | 1 | 500 | 750 | DECLINE |
+| 10 | 1 | 2000 | 999 | DECLINE |
+
+Ledger (show this arithmetic in comments):
+
+1. G approve: `100 * 0.015 = 1.50`
+2. G approve: `200 * 0.015 = 3.00`
+3. G step-up: completed `0.75 * (80*0.015 - 0.10) = 0.825`; abandoned `0.25 * (-0.10-2) = -0.525`; **E = 0.300**
+4. G step-up: `0.75*(40*0.015-0.10)=0.375`; `0.25*(-2.10)=-0.525`; **E = -0.150**
+5. G decline: `-8`
+6. G decline: `-8`
+7. F approve: `-1000-25 = -1025`
+8. F step-up: defeated `0.05*(-15-25-0.10)=-2.005`; blocked `0.95*(-0.10)=-0.095`; **E = -2.100**
+9. F decline: `0`
+10. F decline: `0`
+
+**Expected netValue = -1038.45**
+
+Prefix-sum evaluation on this same 10-row set (one segment) must match. Naive scan must match.
+
+### Property test — mandatory, do not weaken
+
+In `prefix.property.test.ts`:
+
+1. Build a deterministic in-memory population: seeded RNG (`seed = 42`), **N ≥ 400** rows, at least 2 atomic segments, scores uniform integers in [0,999], mixed fraud, mixed amounts.
+2. Build prefix arrays exactly as production (`sort desc`, inclusive cumsums).
+3. Draw **1,000** pairs `(review, decline)` with a seeded RNG: `decline` uniform in [0,999], `review` uniform in [0, decline].
+4. For **each** of the 1000 pairs, `evaluatePolicy` (prefix) must equal `evaluateNaive` (full scan) on `netValue`, `fraudLoss`, `falseDeclineCount`, `approvalRate`, band counts. Use a tight absolute tolerance (e.g. `1e-9`) for floats.
+5. The loop must be 1000 iterations. Do not replace it with a handful of fixed cases. Do not `it.skip`. Do not `it.each` of 3 examples and call it a property test.
+
+### Other tests
+
+- Threshold 0: with review=0, decline=0, everyone with s≥0 declines (all rows). Net value = `-falseDeclineRelationshipCost * legitCount` (fraud declines are 0).
+- Threshold 999/999: only score 999 declines.
+- review==decline: step-up counts are 0.
+- review>decline: throw.
+- Monotonicity: fix review=0, sweep decline 0..999, fraudLoss non-decreasing, falseDeclineCount non-increasing.
+- No-controls netValue equals `interchangeRate * totalLegitAmount - totalFraudAmount - disputeOpsCost * fraudCount`.
+
+### Coverage
+
+Install `@vitest/coverage-v8` (log in DECISIONS.md). Configure vitest coverage `include: ['lib/engine/**/*.ts']`, exclude tests, `statements: 90`. `npm run test` must collect coverage and fail under 90% on the engine.
+
+### Gate
+
+```
+npm run lint && npm run test
+```
+
+Engine tests green, statements coverage >90% on `lib/engine`, property test 1000/1000.
+
+Do not start Phase 3.
+

@@ -24,5 +24,8 @@ describe('dataset artifact', () => {
     expect(parsed.data.model.auc).toBeLessThanOrEqual(0.94);
     expect(parsed.data.model.baseRate).toBeGreaterThanOrEqual(0.003);
     expect(parsed.data.model.baseRate).toBeLessThanOrEqual(0.004);
+    expect(parsed.data.model.scoreOccupied).toBeGreaterThanOrEqual(400);
+    expect(parsed.data.model.scoreIqr).toBeGreaterThanOrEqual(100);
+    expect(parsed.data.model.scoreMaxShare).toBeLessThanOrEqual(0.05);
   });
 });

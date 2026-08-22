@@ -23,7 +23,7 @@ export const segmentSchema = z
     mccGroup: z.enum(MCC_GROUPS),
     tenureBand: z.enum(TENURE_BANDS),
     n: z.number().int().positive(),
-    scores: nonEmptyNumberArray,
+    scores: z.array(z.number().int().min(0).max(999)).min(1),
     cumFraudCount: z.array(z.number().int().nonnegative()).min(1),
     cumLegitCount: z.array(z.number().int().nonnegative()).min(1),
     cumFraudAmount: nonEmptyNumberArray,
@@ -66,6 +66,10 @@ export const modelCardSchema = z.object({
   featureMeans: z.array(z.number().finite()).min(1),
   featureStds: z.array(z.number().finite()).min(1),
   confusionAt05: confusionSchema,
+  scoreMethod: z.enum(['log_odds', 'percentile_rank']),
+  scoreOccupied: z.number().int().min(0).max(1000),
+  scoreIqr: z.number().finite().nonnegative(),
+  scoreMaxShare: z.number().finite().min(0).max(1),
 });
 
 const detailLength = 5000;
@@ -85,7 +89,7 @@ export const detailSchema = z
     is_new_merchant: z.array(z.union([z.literal(0), z.literal(1)])).length(detailLength),
     hour_of_day: z.array(z.number().int().min(0).max(23)).length(detailLength),
     is_cross_border: z.array(z.union([z.literal(0), z.literal(1)])).length(detailLength),
-    score: z.array(z.number().finite()).length(detailLength),
+    score: z.array(z.number().int().min(0).max(999)).length(detailLength),
     weight: z.array(z.number().finite().positive()).length(detailLength),
     contrib_features: z.array(z.array(z.string().min(1)).length(4)).length(detailLength),
     contrib_values: z.array(z.array(z.number().finite()).length(4)).length(detailLength),

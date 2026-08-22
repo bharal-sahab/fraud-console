@@ -12,12 +12,26 @@ Holdout metrics from the final calibrated logistic regression (temporal split).
 - **Score rows:** 250,000
 - **Detail sample rows:** 5,000
 
-## Confusion matrix at threshold 0.5
+## Risk score
+
+- **Method:** `percentile_rank` (integer in [0, 999])
+- **Occupied values:** 1000 / 1000
+- **IQR span:** 499.0 score points
+- **Largest single-value share:** 0.10%
+
+## Confusion matrix at probability 0.5 (model identity)
 
 | | Predicted fraud | Predicted genuine |
 | --- | ---: | ---: |
 | Actual fraud | 665 | 210 |
 | Actual genuine | 220 | 248,905 |
+
+## Confusion matrix at median risk score (499)
+
+| | Predicted fraud | Predicted genuine |
+| --- | ---: | ---: |
+| Actual fraud | 772 | 103 |
+| Actual genuine | 124,478 | 124,647 |
 
 ## Coefficients (standardised features)
 
@@ -42,4 +56,4 @@ Holdout metrics from the final calibrated logistic regression (temporal split).
 
 ## Prefix arrays
 
-Per-segment arrays are length *n* where `cumFraudCount[i]` counts fraud among the first *i+1* rows after sorting by score descending within the segment.
+Per-segment arrays are length *n* where `cumFraudCount[i]` counts fraud among the first *i+1* rows after sorting by integer risk_score descending within the segment.
