@@ -8,15 +8,17 @@ function Panel({
   eyebrow,
   label,
   children,
+  prominent = false,
 }: {
   eyebrow: string;
   label: string;
   children?: ReactNode;
+  prominent?: boolean;
 }) {
   return (
     <section
       aria-label={label}
-      className="flex min-h-0 flex-col gap-2 border border-hairline bg-surface p-3"
+      className={`flex min-h-0 flex-col gap-2 border bg-surface p-3 ${prominent ? 'border-hairline border-l-2 border-l-accent' : 'border-hairline'}`}
     >
       <Eyebrow>{eyebrow}</Eyebrow>
       {children}
@@ -32,7 +34,21 @@ function Slot({ name }: { name: string }) {
   );
 }
 
-export function AppShell() {
+export type AppShellProps = {
+  baselineSelector?: ReactNode;
+  policyControls?: ReactNode;
+  headlineMetrics?: ReactNode;
+  moneyBridge?: ReactNode;
+  responseCurve?: ReactNode;
+};
+
+export function AppShell({
+  baselineSelector,
+  policyControls,
+  headlineMetrics,
+  moneyBridge,
+  responseCurve,
+}: AppShellProps = {}) {
   return (
     <div className="min-h-screen min-w-[1280px] bg-ground text-text-primary max-[1279px]:min-w-0">
       <header
@@ -43,7 +59,7 @@ export function AppShell() {
         <p className="text-14 font-medium">Fraud decisioning console</p>
         <nav aria-label="Policy actions" className="ml-auto flex items-center gap-3">
           <Slot name="Policy name" />
-          <Slot name="Baseline" />
+          {baselineSelector ?? <Slot name="Baseline" />}
           <Slot name="Save scenario" />
           <Slot name="Compare" />
         </nav>
@@ -56,8 +72,12 @@ export function AppShell() {
         >
           <Eyebrow>Policy</Eyebrow>
           <div className="flex flex-col gap-2">
-            <Slot name="Decline above" />
-            <Slot name="Review above" />
+            {policyControls ?? (
+              <>
+                <Slot name="Decline above" />
+                <Slot name="Review above" />
+              </>
+            )}
             <Slot name="Segments" />
             <Slot name="Assumptions" />
           </div>
@@ -65,20 +85,32 @@ export function AppShell() {
 
         <main
           aria-label="Decision workspace"
-          className="grid grid-rows-[auto_1fr_1fr_auto] gap-3 p-3"
+          className="grid grid-rows-[auto_minmax(240px,1.2fr)_minmax(220px,1fr)_auto] gap-3 p-3"
         >
-          <Panel eyebrow="Headline metrics" label="Headline metrics" />
-          <Panel eyebrow="The money bridge" label="The money bridge" />
-          <Panel eyebrow="Threshold response" label="Threshold response" />
-          <Panel eyebrow="Segment policy" label="Segment policy" />
+          <Panel eyebrow="Headline metrics" label="Headline metrics">
+            {headlineMetrics}
+          </Panel>
+          <Panel eyebrow="The money bridge" label="The money bridge" prominent>
+            {moneyBridge}
+          </Panel>
+          <Panel eyebrow="Threshold response" label="Threshold response">
+            {responseCurve}
+          </Panel>
+          <Panel eyebrow="Segment policy" label="Segment policy">
+            <Slot name="Segment policy table" />
+          </Panel>
         </main>
 
         <aside
           aria-label="Inspection"
           className="grid grid-rows-[1fr_1fr] gap-3 border-l border-hairline bg-surface p-3 max-[1279px]:border-l-0 max-[1279px]:border-t"
         >
-          <Panel eyebrow="Transaction inspector" label="Transaction inspector" />
-          <Panel eyebrow="Declined customers" label="Declined customer sample" />
+          <Panel eyebrow="Transaction inspector" label="Transaction inspector">
+            <Slot name="Reason codes" />
+          </Panel>
+          <Panel eyebrow="Declined customers" label="Declined customer sample">
+            <Slot name="Declined customer sample" />
+          </Panel>
         </aside>
       </div>
     </div>

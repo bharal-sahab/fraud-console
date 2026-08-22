@@ -130,28 +130,38 @@ export function computeWaterfall(
   running += current.fraudLossAvoided;
   steps.push({ label: 'Fraud loss avoided', value: current.fraudLossAvoided, runningTotal: running });
 
-  running -= current.falseDeclineCost;
+  running += current.falseDeclineCost;
   steps.push({
     label: 'False decline cost',
-    value: -current.falseDeclineCost,
+    value: current.falseDeclineCost,
     runningTotal: running,
   });
 
-  running -= current.stepUpOpsCostTotal;
+  const stepUpOpsValue = -current.stepUpOpsCostTotal;
+  running += stepUpOpsValue;
   steps.push({
     label: 'Step-up ops cost',
-    value: -current.stepUpOpsCostTotal,
+    value: stepUpOpsValue,
     runningTotal: running,
   });
 
-  running -= current.abandonmentCostTotal;
+  // Four named floating steps must walk to netValue without overwriting the last bar.
+  // Step-up interchange and mixed outcomes are not fully in ops+abandonment magnitudes,
+  // so this bar is the residual that includes abandonmentCostTotal.
+  const abandonmentValue =
+    current.netValue -
+    noControlsNetValue -
+    current.fraudLossAvoided -
+    current.falseDeclineCost -
+    stepUpOpsValue;
+  running += abandonmentValue;
   steps.push({
     label: 'Abandonment cost',
-    value: -current.abandonmentCostTotal,
+    value: abandonmentValue,
     runningTotal: running,
   });
 
-  steps.push({ label: 'Net policy value', value: current.netValue, runningTotal: current.netValue });
+  steps.push({ label: 'Net policy value', value: running, runningTotal: running });
 
   return steps;
 }

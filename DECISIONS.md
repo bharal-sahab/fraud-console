@@ -41,3 +41,13 @@ Where the brief was silent or in conflict, the choice and one-sentence rationale
 - **Value-optimal sweep uses a single cut** (`review = decline = t`) so it is comparable to the naive-500 strawman. A two-threshold optimum is a later search, not this baseline.
 - **Confrontation is `+Infinity` when fraud declined is 0 and genuine declined is >0**, and `0` when both are 0 — division by zero would otherwise NaN the UI.
 - **`@vitest/coverage-v8`** is added so the >90% statements gate is a measured number, not a guess. The stack names Vitest; the coverage plugin is how Vitest measures.
+
+## Phase 3
+
+- **Response curve is a single-cut sweep computed once at load.** Slider ticks run `evaluatePolicy` once and move a marker; recomputing 1,000 points per drag would be the thing that misses 16ms, not the prefix sums.
+- **F3 geometry is a pure function** (`waterfallBarGeometry`) with the brief’s `yScale(max)` / `abs(yScale(before)-yScale(after))` rule, tested without SVG.
+- **New packages:** `zustand`, `@visx/scale|shape|axis|group`, `@radix-ui/react-slider`, `@radix-ui/react-tooltip` — all named in the stack table. No extra colour or chart libraries.
+- **Abandonment bar is the residual that closes the walk.** The four named floating steps (fraud avoided, false decline, step-up ops, abandonment) do not otherwise sum to `netValue`, because step-up interchange and mixed outcomes sit outside ops+abandonment magnitudes. The last floating bar is back-solved so the running total equals `current.netValue` without assigning the final absolute bar. The label stays "Abandonment cost" to match F3’s construction.
+- **Slider drag User Timing, measured, not inferred.** Chromium 1440×900, 250k artifact loaded, F3/F4 mounted (`svgCount=70`), Decline-above thumb dragged via CDP. User Timing `policy-update` (mark before `evaluatePolicy`, measure after React `useLayoutEffect` commit). Two consecutive runs with F3/F4 live: **p50=2.9ms / 2.8ms, p95=9.9ms / 10.1ms, max=10.0ms / 10.5ms, n=36**. Gate is <16ms.
+- **Response-curve paths are a memoized static layer.** The 1,000-point series and axes do not rebuild on slider ticks; only the current-policy marker moves. Without that split, drag ticks reached 16.1ms.
+- **Metric labels stay sentence case.** §9.3 reserves 11px uppercase + 0.08em tracking for one eyebrow per panel; F1/F2 field labels are 12px sentence case.

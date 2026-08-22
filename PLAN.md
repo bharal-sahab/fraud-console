@@ -356,3 +356,105 @@ Engine tests green, statements coverage >90% on `lib/engine`, property test 1000
 
 Do not start Phase 3.
 
+---
+
+## Phase 3 — Console MVP (F1–F4)
+
+Judgement here. `implementer` writes UI + loader + store + formatters. **No component may compute economics.** Every displayed dollar/count/rate is a field from `evaluatePolicy` / `computeWaterfall` / `metricDelta` / baselines.
+
+Single global threshold pair. Score scale **[0, 999]**. Read BRIEF §9 before any className.
+
+### Dependencies to add (record in DECISIONS.md)
+
+- `zustand`
+- `@visx/scale` `@visx/shape` `@visx/axis` `@visx/group`
+- `@radix-ui/react-slider`
+- `@radix-ui/react-tooltip`
+
+Do not add Recharts, shadcn, or a colour package. Colours are CSS variables already in `app/globals.css`. Tailwind classes: `bg-ground`, `text-text-primary`, `border-hairline`, `text-approve`, `bg-accent`, etc. **Forbidden:** `bg-blue-*`, `text-gray-*`, `bg-white`, `text-black`, `slate-`, `zinc-`, `neutral-` palette utilities.
+
+### Files
+
+| File | Purpose |
+| --- | --- |
+| `lib/data/loader.ts` | `fetch('/data/dataset.json')`, `datasetSchema.parse`, throw naming the Zod path on failure. Map `segments` → `SegmentData[]`. |
+| `lib/format/currency.ts` | Headline abbreviate `$1.24M` / `$847K` / `$12.50`; tooltip/table full. |
+| `lib/format/number.ts` | Deltas with `▲`/`▼` and sign; `142 bps`; percents 1 decimal; counts with separators; tabular-nums via `font-mono`. |
+| `store/policyStore.ts` | Zustand: `reviewThreshold`, `declineThreshold` (ints, `review ≤ decline`), `baselineKind`, setters that clamp. Default review=400, decline=700. No economics in the store. |
+| `components/controls/ThresholdSlider.tsx` | F1. Radix slider 0–999 step 1. Label "Decline above" / "Review above". Numeric input. Arrow ±1, Shift+Arrow ±10. Live approve/step-up/decline counts from engine bands (passed as props — do not recount). |
+| `components/metrics/HeadlineStrip.tsx` | F2. net value, fraud loss (+ bps), false decline cost (+ count), approval rate, confrontation. Each: value, unit, delta vs baseline, definition on hover/focus (Radix tooltip). `font-mono tabular-nums`. No digit animation. |
+| `components/charts/waterfallGeometry.ts` | **Pure.** Unit-tested. See geometry below. |
+| `components/charts/MoneyBridge.tsx` | F3. Visx. Props: `steps` from `computeWaterfall` plus counts. Only renders geometry. |
+| `components/charts/ResponseCurve.tsx` | F4. Precomputed series from engine; markers for current decline and value-optimal. |
+| `components/layout/AppShell.tsx` | Wire F1–F4 into existing three-zone shell. Segment table / inspector / declined / save / compare stay labelled empty slots. |
+| `app/page.tsx` | Client console: load artifact, show named error if Zod fails. |
+
+### Data / eval path
+
+On load: parse artifact once. Hold `segments` in module-level or store (immutable).
+
+Memo **once** (assumptions are default this phase):
+
+- `noControls` = `evaluateNoControls(segments)`
+- `naive` = `evaluateNaiveBaseline(segments)`
+- `valueOptimal` = `evaluateValueOptimal(segments)` (the 0..999 sweep)
+- response-curve series: for `t = 0..999`, metrics of `singleCutPolicy(t)` — compute **once at load**, not on slider tick
+
+On slider tick:
+
+1. `evaluatePolicy(segments, globalRulePolicy(..., review, decline), DEFAULT_ASSUMPTIONS)` — **once**
+2. `metricDelta(current, selectedBaseline)`
+3. `computeWaterfall(noControls.netValue, current)`
+4. Re-render F1–F4. Curve **path** is the precomputed series; only the current-policy marker moves.
+
+Do not call `evaluatePolicy` 1000 times per drag.
+
+### F3 bar geometry (test this function, not the SVG)
+
+`waterfallBarGeometry(steps, yScale) → { id, xIndex, y, height, isAbsolute, sign }[]`
+
+`yScale` is a function `number → number` (Visx `scaleLinear`, range inverted so larger value → smaller y).
+
+Walk a running total. **First and last steps are absolute, anchored at 0** (`runningBefore = 0`, `runningAfter = step.value`). Middle steps are floating: `runningBefore = running`, `runningAfter = running + step.value`, then `running = runningAfter`.
+
+Each bar:
+
+```
+y      = yScale(Math.max(runningBefore, runningAfter))
+height = Math.abs(yScale(runningBefore) - yScale(runningAfter))
+```
+
+Connector from top of bar i to the base (the y of the next bar’s start) of bar i+1.
+
+Unit test with a fake linear `yScale` (e.g. `y => 100 - v`) and a 6-step fixture: assert y/height for a positive floating step, a negative floating step, and that first/last have one edge at `yScale(0)`.
+
+**Engine fix if needed:** `computeWaterfall` currently assigns the last `runningTotal` to `current.netValue` even if middle signs are wrong. Fix it so the running total after the four floating steps **equals** net policy value without overwriting. `falseDeclineCost` from `declineBandLedger` is already signed (negative); `stepUpOpsCostTotal` / `abandonmentCostTotal` are positive magnitudes — the waterfall must apply them as signed deltas. Add an engine test: last running total equals `current.netValue` *and* equals the sum-walk, not an assignment.
+
+### Styling (BRIEF §9 — required)
+
+- Quiet, dense, precise. Boldness only on the money bridge.
+- IBM Plex Sans UI, IBM Plex Mono every number, `font-variant-numeric: tabular-nums`.
+- Scale 11 / 12 / 14 / 16 / 20 / 28 / 40. Eyebrows 11px uppercase 0.08em tracking. Other labels sentence case.
+- Decision state: colour **and** glyph `✓` / `?` / `✕`. Chart fills: solid approve, striped or hatched step-up, solid decline (not colour-only).
+- Accent `#4A7CFF` only on the active slider and the current-policy marker.
+- Motion: 150ms ease-out on chart path/bar changes; none if `prefers-reduced-motion`. No counting digits.
+- Copy: "Decline above", "Review above". Empty/error states say what happened and what to do.
+
+### Tests
+
+- `waterfallGeometry.test.ts` — geometry only.
+- `HeadlineStrip` (or a small wrapper test): given the 10-txn fixture metrics (`netValue = -1038.45`), the strip **shows that number** (formatted). Proves UI does not invent economics.
+- Threshold slider: changing decline calls the setter; review cannot exceed decline.
+- `npm run lint && npm run test` green. Engine coverage threshold still 90%.
+
+### Slider timing (orchestrator will measure after you return)
+
+Instrument the decline setter path with `performance.mark('policy-update-start')` before `evaluatePolicy` and `performance.mark('policy-update-end')` / `performance.measure('policy-update', ...)` after React has committed (double `requestAnimationFrame`). Do not write a fake millisecond into DECISIONS.md — the orchestrator records the measured figure.
+
+### Gate
+
+`npm run dev` shows F1–F4 on the loaded artifact. Slider drag re-render **measured** < 16ms. Displayed figures match engine for the same inputs.
+
+Do not start Phase 4. No F5–F9 behaviour.
+
+

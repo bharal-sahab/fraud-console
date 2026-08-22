@@ -1,5 +1,5 @@
-import { AppShell } from '@/components/layout/AppShell';
+import { PolicyConsole } from '@/components/console/PolicyConsole';
 
 export default function Home() {
-  return <AppShell />;
+  return <PolicyConsole />;
 }

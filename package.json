@@ -14,10 +14,17 @@
     "data:build": "sh -c 'if [ ! -x .venv/bin/python ]; then python3 -m venv .venv; fi; .venv/bin/pip install -q -r scripts/requirements.txt && .venv/bin/python scripts/prepare_data.py --seed=42 --source=auto --skip-calibration && npx vitest run lib/data/schema.test.ts'"
   },
   "dependencies": {
+    "@radix-ui/react-slider": "^1.4.7",
+    "@radix-ui/react-tooltip": "^1.2.16",
+    "@visx/axis": "^4.0.0",
+    "@visx/group": "^4.0.0",
+    "@visx/scale": "^4.0.0",
+    "@visx/shape": "^4.0.0",
     "next": "15.5.23",
     "react": "19.1.0",
     "react-dom": "19.1.0",
-    "zod": "3.24.2"
+    "zod": "3.24.2",
+    "zustand": "^5.0.15"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
