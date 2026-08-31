@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 
 function Eyebrow({ children }: { children: string }) {
-  return <p className="text-11 font-medium uppercase text-text-muted">{children}</p>;
+  return (
+    <h2 className="text-11 font-medium uppercase tracking-[0.08em] text-text-muted">{children}</h2>
+  );
 }
 
 function Panel({
@@ -35,37 +37,57 @@ function Slot({ name }: { name: string }) {
 }
 
 export type AppShellProps = {
+  busy?: boolean;
   policyName?: ReactNode;
   baselineSelector?: ReactNode;
   saveScenario?: ReactNode;
   compareScenarios?: ReactNode;
   policyControls?: ReactNode;
+  assumptions?: ReactNode;
   headlineMetrics?: ReactNode;
   moneyBridge?: ReactNode;
   responseCurve?: ReactNode;
   segmentPolicyTable?: ReactNode;
+  transactionInspector?: ReactNode;
+  declinedCustomerSample?: ReactNode;
 };
 
 export function AppShell({
+  busy = false,
   policyName,
   baselineSelector,
   saveScenario,
   compareScenarios,
   policyControls,
+  assumptions,
   headlineMetrics,
   moneyBridge,
   responseCurve,
   segmentPolicyTable,
+  transactionInspector,
+  declinedCustomerSample,
 }: AppShellProps = {}) {
   return (
-    <div className="min-h-screen min-w-[1280px] bg-ground text-text-primary max-[1279px]:min-w-0">
+    <div
+      className="min-h-screen bg-ground text-text-primary"
+      aria-busy={busy || undefined}
+    >
+      <a
+        href="#decision-workspace"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:border focus:border-accent focus:bg-surface-raised focus:px-3 focus:py-2 focus:text-12 focus:text-text-primary"
+      >
+        Skip to decision workspace
+      </a>
       <header
         aria-label="Policy bar"
-        className="flex items-center gap-6 border-b border-hairline bg-surface px-4 py-2.5"
+        className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-hairline bg-surface px-4 py-2.5"
       >
         <span className="h-5 w-0.5 shrink-0 bg-accent" aria-hidden="true" />
-        <p className="text-14 font-medium">Fraud decisioning console</p>
-        <nav aria-label="Policy actions" className="ml-auto flex items-center gap-3">
+        <h1 className="text-14 font-medium">Fraud decisioning console</h1>
+        <nav
+          aria-label="Policy actions"
+          className="ml-auto flex flex-wrap items-center gap-3 max-[1279px]:ml-0 max-[1279px]:w-full"
+        >
           {policyName ?? <Slot name="Policy name" />}
           {baselineSelector ?? <Slot name="Baseline" />}
           {saveScenario ?? <Slot name="Save scenario" />}
@@ -86,14 +108,15 @@ export function AppShell({
                 <Slot name="Review above" />
               </>
             )}
-            <Slot name="Segments" />
-            <Slot name="Assumptions" />
+            {assumptions ?? <Slot name="Assumptions" />}
           </div>
         </aside>
 
         <main
+          id="decision-workspace"
           aria-label="Decision workspace"
-          className="grid grid-rows-[auto_minmax(240px,1.2fr)_minmax(220px,1fr)_auto] gap-3 p-3"
+          className="grid grid-rows-[auto_minmax(240px,1.2fr)_minmax(220px,1fr)_auto] gap-3 p-3 max-[1279px]:grid-rows-none"
+          tabIndex={-1}
         >
           <Panel eyebrow="Headline metrics" label="Headline metrics">
             {headlineMetrics}
@@ -111,13 +134,13 @@ export function AppShell({
 
         <aside
           aria-label="Inspection"
-          className="grid grid-rows-[1fr_1fr] gap-3 border-l border-hairline bg-surface p-3 max-[1279px]:border-l-0 max-[1279px]:border-t"
+          className="grid grid-rows-[1fr_1fr] gap-3 border-l border-hairline bg-surface p-3 max-[1279px]:grid-rows-none max-[1279px]:border-l-0 max-[1279px]:border-t"
         >
           <Panel eyebrow="Transaction inspector" label="Transaction inspector">
-            <Slot name="Reason codes" />
+            {transactionInspector ?? <Slot name="Reason codes" />}
           </Panel>
           <Panel eyebrow="Declined customers" label="Declined customer sample">
-            <Slot name="Declined customer sample" />
+            {declinedCustomerSample ?? <Slot name="Declined customer sample" />}
           </Panel>
         </aside>
       </div>

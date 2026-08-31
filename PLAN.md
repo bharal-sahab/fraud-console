@@ -539,5 +539,139 @@ Per-segment overrides produce a different and **correct** net value (matches nai
 
 Do not start Phase 5. No F7–F9 behaviour.
 
+---
+
+## Phase 5 — Explainability (F7–F9)
+
+Judgement here. `implementer` writes explain layer + inspector + assumptions + declined sample. **No component may compute economics.** Reason-code copy is a pure function of `(feature, contribution sign, transaction attributes)` — the UI only renders strings that function returns. Read BRIEF §8 F7–F9 and §9 before any className.
+
+Score scale remains **[0, 999]**. `decide` + `resolveRuleForSegment` already exist — do not invent a second decision path.
+
+### Decisions already made (log in `DECISIONS.md`)
+
+- **Reason codes never show numbers from the model.** No raw feature names (`amount_vs_p90`, `mcc_gambling`, `is_card_not_present`, …), no coefficients, no contribution magnitudes. Signed impact is language only: the code *raised* or *lowered* the assessed risk. Interpolate human facts from the row (amount vs p90, hour, velocity, tenure, channel, MCC) the way a CSR would say them. BRIEF examples are the voice, not a closed list.
+- **Assumptions live in the store, defaulted from `DEFAULT_ASSUMPTIONS`.** Editing any constant rebuilds precomputed baselines / response curve / segment-optimal cuts with the new assumptions, then re-evaluates the current policy. Slider ticks still call `evaluatePolicy` once. Do not bake assumption values into components.
+- **F9 lists genuine (`is_fraud === 0`) rows the current policy declines.** At the value-optimal single cut (~699) most declines are genuine, so the sample is easy to fill from the 5,000-row detail. Columns: amount, MCC (sentence-case merchant category), account tenure. Cap the visible list (e.g. 25) so the rail stays dense; empty state if the policy currently declines no genuines from the sample.
+- **Detail load is additive.** Extend the loader to return segments **and** the detail sample. Do not change `lib/data/schema.ts` field names. Do not touch `scripts/` or regenerate the artifact.
+
+### Explain layer (`lib/explain/`)
+
+| File | Purpose |
+| --- | --- |
+| `catalogue.ts` | Map every artifact feature name (`amount`, `amount_vs_p90`, `txn_velocity_1h`, `distinct_mcc_24h`, `is_new_merchant`, `is_cross_border`, `is_card_not_present`, `hour_of_day`, `account_tenure_days`, `mcc_*`) to a function that returns CSR copy given the transaction + contribution sign. Full catalogue — every feature the model can emit in `contrib_features` must have a template. Unknown feature → a generic sentence that still contains **no** raw name. |
+| `reasonCodes.ts` | `reasonCodesForTransaction(tx, contribFeatures, contribValues) → { text: string; direction: 'raised' \| 'lowered' }[]` length 4, same order as stored top-4. Pure. No React. |
+| `__tests__/reasonCodes.test.ts` | (1) Fixture rows covering amount, velocity, new merchant, CNP, hour, tenure, each MCC dummy — assert copy matches the voice and contains none of the raw names. (2) **Leakage gate:** load `public/data/dataset.json` detail, sample 100 rows with a fixed seed, map all four codes, fail if any string matches `/amount_vs_p90|txn_velocity|distinct_mcc|is_new_merchant|is_cross_border|is_card_not_present|hour_of_day|account_tenure|mcc_|coef|β|beta/i` or contains a contribution number from that row. Report sampled IDs on failure. |
+
+### Loader
+
+| File | Change |
+| --- | --- |
+| `lib/data/loader.ts` | Parse the full dataset (already Zod-validated). Export `loadDataset()` returning `{ segments, detail }` (or keep `parseDatasetJson` for segments and add `parseDataset` / `loadFullDataset`). `PolicyConsole` initializes both. Detail stays columnar as in the artifact; a small row-view helper in `lib/data/` or `lib/explain/` is fine. |
+
+### Store
+
+Extend `store/policyStore.ts`:
+
+- `assumptions: Assumptions` default `DEFAULT_ASSUMPTIONS`.
+- `setAssumption(key, value)` — clamp to a sane range (rates in (0,1], costs ≥ 0), then **rebuild precomputed** with the new assumptions and re-evaluate.
+- `resetAssumptions()` — back to `DEFAULT_ASSUMPTIONS`, same rebuild.
+- Thread `state.assumptions` through every `evaluatePolicy` / baseline / unlock / segment-row call. Stop using the `DEFAULT_ASSUMPTIONS` default argument from the store.
+- `detail` rows (or a typed array) on the store after load, used only by F7/F9. Policy evaluation of the 250k prefix arrays does not iterate detail.
+
+### F7 — `components/inspect/TransactionInspector.tsx`
+
+Replace the right-rail "Reason codes" slot.
+
+- Search by transaction ID (exact match on the 5k sample) **and** a scrollable sample table (id, amount, score) to pick a row.
+- Selected row shows: amount, segment attributes (channel, amount band, MCC, tenure as sentences), integer score, decision under **current** policy (`decide` + `resolveRuleForSegment` on `channel:amountBand` — the live 6-cell grain), four reason codes as plain sentences with a raise/lower glyph (not a number).
+- Decision glyph: `✓` / `?` / `✕` plus the word Approve / Step-up / Decline (colour is not the only encoding).
+- No contribution values, no coefficients, no `font-mono` dump of feature keys.
+
+### F8 — `components/controls/AssumptionsPanel.tsx`
+
+Replace the left-rail "Assumptions" slot (keep "Segments" as a labelled slot unless already wired).
+
+- One row per §7.3 key: label, unit, current value, default, reset-this-key.
+- Global **Reset all**.
+- Visible note: these are modelled assumptions, not measured values.
+- Changing a value calls `setAssumption` so headlines, waterfall, curve, F5, F7 decisions, and F9 all move.
+- Dense, hairline, `font-mono tabular-nums` on the inputs. No Tailwind palette.
+
+### F9 — `components/inspect/DeclinedCustomerSample.tsx`
+
+Replace the "Declined customer sample" slot.
+
+- Filter detail: `is_fraud === 0` and current policy decides `DECLINE`.
+- Columns: amount (full currency), merchant category (sentence case from `mcc_group`), account tenure (e.g. "5 years" / "41 days" — not a raw field name).
+- Clicking a row selects it in F7 if that is cheap; optional, do not block on it.
+- Empty copy if none: the current policy is not declining genuine customers in this sample.
+
+### AppShell / PolicyConsole
+
+- Add props for inspector, declined sample, assumptions. Remove those three dashed slots when the real panels are passed.
+- Wire in `PolicyConsole` after dataset load. Do not fetch dataset.json a second time.
+
+### Styling (BRIEF §9)
+
+Same tokens. Eyebrows stay "Transaction inspector", "Declined customers", and a new 11px uppercase eyebrow on the assumptions block ("Assumptions"). Accent only on the focused/active control. No new libraries.
+
+### Tests
+
+- Reason-code leakage sample of 100 (see above) — this **is** the Phase 5 gate.
+- Inspector: search finds a known id from a fixture; reason list has length 4; container text does not include `amount_vs_p90`.
+- Assumptions: changing `falseDeclineRelationshipCost` changes `current.netValue` for a fixed policy (store test).
+- F9: with a fixture policy that declines a known genuine row, the table lists it; with approve-all, the empty state shows.
+- `npm run lint && npm run test` green. Engine coverage still >90% statements.
+
+### Gate
+
+Every transaction in a random sample of 100 detail rows renders four reason codes with **no** raw feature names, coefficients, or contribution numbers leaking into the copy. F7/F8/F9 visible on the loaded artifact. F9 is populated at the default value-optimal-ish cut (t≈699) because most declines are genuine.
+
+Do not start Phase 6.
+
+---
+
+## Phase 6 — Finish (accessibility, responsive, deploy)
+
+Judgement here. Orchestrator writes the a11y/responsive pass and deploys; Lighthouse is measured, not estimated. **Do not start Phase 7.**
+
+### Corrections that land in this phase (before the a11y pass)
+
+**F9 undercount.** The rail listed genuine declines from the fraud-oversampled 5,000-row detail, so the caption counted sample rows (e.g. 24) as if they were the policy's population. The population count is `current.falseDeclineCount` from the **same** `evaluatePolicy` snapshot the headline strip already uses (`decline.legitCount` on the prefix arrays). Caption: `Showing {n} of {formatCount(falseDeclineCount)} genuine customers this policy declines`. No tilde — Correction 2 requires an exact match with the headline. `{n}` is how many sample rows are visible (capped at 25). Empty copy only when the engine count is 0. If the engine count is > 0 but the 5k sample has no examples, still show the caption.
+
+**F9 vs engine test.** Render `HeadlineStrip` and `DeclinedCustomerSample` from one store snapshot. The formatted count in the False decline cost sub-line and the F9 caption must be identical, and that number must equal `current.falseDeclineCount`. Fixture: prefix arrays with several genuine declines, detail sample with fewer, so a sample-length caption would fail.
+
+### Files
+
+| File | Change |
+| --- | --- |
+| `components/inspect/DeclinedCustomerSample.tsx` | Take `falseDeclineCount` from the live engine snapshot. Caption helper. Keyboard-activatable rows. |
+| `components/inspect/DeclinedCustomerSample.test.tsx` | Engine-match test + prefix-vs-sample fixture. |
+| `components/console/PolicyConsole.tsx` | Pass `current.falseDeclineCount` into F9 (same `current` as `HeadlineStrip`). Fill every region on loading/error. |
+| `components/layout/AppShell.tsx` | Skip link, `h1`/`h2`, `id` on main, wrap header below 1280px, drop unused Segments slot. |
+| `app/globals.css` | Global `:focus-visible`, `prefers-reduced-motion`. |
+| `components/metrics/HeadlineStrip.tsx` | Focusable metric cards (tooltip on keyboard). Responsive columns. |
+| `components/inspect/TransactionInspector.tsx` | Keyboard-selectable sample rows. |
+| `components/tables/SegmentPolicyTable.tsx` | Unique input labels per segment. |
+| `components/scenarios/CompareScenarios.tsx` | Dialog semantics, Escape, viewport width. |
+| `components/controls/*` | Focus rings on remaining inputs. |
+| `components/charts/*` | Already `role="img"`; keep `motion-reduce:transition-none`. Empty-size fallback text in the console. |
+
+Playwright is optional per BRIEF §4. Skip it if `npx playwright install` would stall deploy; Lighthouse is the gate.
+
+### Responsive
+
+Stack already exists (`max-[1279px]:grid-cols-1`). Finish it: header wrap, headline 5→2→1 columns, compare panel `max-w`, no horizontal page lock below 1280px (`min-w-0`).
+
+### Deploy
+
+Static export (`out/`). Public URL (Vercel). Gate requires the URL to load and be interactive.
+
+### Gate
+
+Measured Lighthouse accessibility ≥ 95 on the deployed URL. Deployed URL loads and is interactive. F9 caption count equals headline `falseDeclineCount` from the same engine call.
+
+Do not start Phase 7.
+
 
 

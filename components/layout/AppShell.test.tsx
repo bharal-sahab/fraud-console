@@ -6,6 +6,8 @@ describe('AppShell', () => {
   it('renders the three-zone console landmarks', () => {
     render(<AppShell />);
 
+    expect(screen.getByRole('link', { name: 'Skip to decision workspace' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Fraud decisioning console' })).toBeTruthy();
     expect(screen.getByRole('banner', { name: 'Policy bar' })).toBeTruthy();
     expect(screen.getByRole('complementary', { name: 'Policy controls' })).toBeTruthy();
     expect(screen.getByRole('main', { name: 'Decision workspace' })).toBeTruthy();

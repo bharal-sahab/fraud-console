@@ -74,7 +74,7 @@ export function ThresholdSlider({
             }
           }}
           onKeyDown={handleKeyDown}
-          className={`w-16 border border-hairline bg-surface-raised px-1.5 py-0.5 text-right font-mono text-12 tabular-nums text-text-primary outline-none focus:border-accent ${active ? 'border-accent' : ''}`}
+          className={`w-16 border border-hairline bg-surface-raised px-1.5 py-0.5 text-right font-mono text-12 tabular-nums text-text-primary outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent ${active ? 'border-accent' : ''}`}
         />
       </div>
       <Slider.Root

@@ -61,7 +61,7 @@ export function SaveScenario({ onSaved }: SaveScenarioProps) {
         value={draftName}
         onChange={(event) => setDraftName(event.target.value)}
         placeholder="Scenario name"
-        className="w-36 border border-hairline bg-surface-raised px-2 py-1 text-12 text-text-primary outline-none focus:border-accent"
+        className="w-36 border border-hairline bg-surface-raised px-2 py-1 text-12 text-text-primary outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
       />
       <button
         type="button"

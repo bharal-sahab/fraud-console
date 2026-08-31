@@ -1,5 +1,6 @@
 import type { SegmentData } from '@/lib/engine/prefix';
-import { datasetSchema, type SegmentArrays } from './schema';
+import { detailRowsFromSample, type DetailTransaction } from './detailRow';
+import { datasetSchema, type DetailSample, type SegmentArrays } from './schema';
 
 export class DatasetLoadError extends Error {
   readonly field: string;
@@ -10,6 +11,12 @@ export class DatasetLoadError extends Error {
     this.field = field;
   }
 }
+
+export type LoadedDataset = {
+  segments: SegmentData[];
+  detail: DetailTransaction[];
+  detailSample: DetailSample;
+};
 
 function toSegmentData(segment: SegmentArrays): SegmentData {
   return {
@@ -23,17 +30,30 @@ function toSegmentData(segment: SegmentArrays): SegmentData {
   };
 }
 
-export function parseDatasetJson(data: unknown): SegmentData[] {
+function parseValidatedDataset(data: unknown): LoadedDataset {
   const result = datasetSchema.safeParse(data);
   if (!result.success) {
     const issue = result.error.issues[0];
     const field = issue?.path.length ? issue.path.join('.') : 'root';
     throw new DatasetLoadError(field, issue?.message ?? 'Invalid dataset');
   }
-  return result.data.segments.map(toSegmentData);
+
+  return {
+    segments: result.data.segments.map(toSegmentData),
+    detail: detailRowsFromSample(result.data.detail),
+    detailSample: result.data.detail,
+  };
 }
 
-export async function loadDataset(): Promise<SegmentData[]> {
+export function parseDatasetJson(data: unknown): SegmentData[] {
+  return parseValidatedDataset(data).segments;
+}
+
+export function parseFullDataset(data: unknown): LoadedDataset {
+  return parseValidatedDataset(data);
+}
+
+export async function loadDataset(): Promise<LoadedDataset> {
   const response = await fetch('/data/dataset.json');
   if (!response.ok) {
     throw new Error(
@@ -41,5 +61,5 @@ export async function loadDataset(): Promise<SegmentData[]> {
     );
   }
   const json: unknown = await response.json();
-  return parseDatasetJson(json);
+  return parseFullDataset(json);
 }

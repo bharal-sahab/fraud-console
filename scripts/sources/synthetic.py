@@ -179,29 +179,51 @@ class SyntheticSource:
 
         if fraud_mask.any():
             n_signal = int(fraud_mask.sum())
-            amount_vs_p90[fraud_mask] *= rng.uniform(1.6, 3.8, size=n_signal) * strength
-            txn_velocity_1h[fraud_mask] += rng.integers(2, 6, size=n_signal) * strength
-            distinct_mcc_24h[fraud_mask] += rng.integers(1, 3, size=n_signal) * strength
+            # Independent per-row tactics so fraud does not share one linear
+            # direction. A shared boost plus overlap still leaves a ray the
+            # logistic model isolates as a 60%+ top-score clique.
+            amt_on = rng.random(n_signal) < 0.55
+            vel_on = rng.random(n_signal) < 0.55
+            mcc_on = rng.random(n_signal) < 0.45
+            new_on = rng.random(n_signal) < 0.50
+            amount_vs_p90[fraud_mask] *= np.where(
+                amt_on, rng.uniform(1.35, 2.60, size=n_signal) * strength, 1.0
+            )
+            txn_velocity_1h[fraud_mask] += np.where(
+                vel_on, rng.integers(1, 4, size=n_signal) * strength, 0.0
+            )
+            distinct_mcc_24h[fraud_mask] += np.where(
+                mcc_on, rng.integers(1, 3, size=n_signal) * strength, 0.0
+            )
             is_new_merchant[fraud_mask] = np.maximum(
                 is_new_merchant[fraud_mask],
-                (rng.random(n_signal) < (0.55 + 0.25 * strength)).astype(np.float64),
+                (new_on & (rng.random(n_signal) < (0.40 + 0.20 * strength))).astype(np.float64),
             )
 
+        hour_of_day = base.hour_of_day.copy().astype(np.float64)
+        account_tenure_days = base.account_tenure_days.copy().astype(np.float64)
+        is_cross_border = base.is_cross_border.copy().astype(np.float64)
+
         overlap = float(np.clip(knobs.feature_overlap, 0.0, 1.0))
-        if overlap > 0 and fraud_mask.any():
+        if overlap > 0 and fraud_mask.any() and genuine_mask.any():
+            # Mix EVERY fraud row toward a genuine donor. A random subset left
+            # un-overlapped keeps the iteration-1 signature and ranks as a
+            # trivially separable clique at the top of the score range.
             fraud_idx = np.flatnonzero(fraud_mask)
-            for arr in (amount, amount_vs_p90, txn_velocity_1h, distinct_mcc_24h, is_new_merchant):
-                g_mean = float(arr[genuine_mask].mean())
-                arr[fraud_idx] = (1.0 - overlap) * arr[fraud_idx] + overlap * g_mean
+            genuine_idx = np.flatnonzero(genuine_mask)
+            donors = rng.choice(genuine_idx, size=len(fraud_idx), replace=True)
 
-            flip_cnp = rng.random(len(fraud_idx)) < overlap * 0.5
-            channel_is_cnp[fraud_idx[flip_cnp]] = ~channel_is_cnp[fraud_idx[flip_cnp]]
-            channel = np.where(channel_is_cnp, "card_not_present", "card_present")
+            for arr in (
+                amount_vs_p90,
+                txn_velocity_1h,
+                distinct_mcc_24h,
+                is_new_merchant,
+            ):
+                arr[fraud_idx] = (1.0 - overlap) * arr[fraud_idx] + overlap * arr[donors]
 
-            rem_mcc = rng.integers(0, len(MCC_GROUPS), size=len(fraud_idx))
-            replace = rng.random(len(fraud_idx)) < overlap * 0.45
-            mcc_idx[fraud_idx] = np.where(replace, rem_mcc, mcc_idx[fraud_idx])
-            mcc_group = np.array([MCC_GROUPS[i] for i in mcc_idx], dtype=object)
+            # Replace fraud amounts with genuine donor amounts so a $650 pile
+            # cannot make a razor-thin high-score cut look value-optimal.
+            amount[fraud_idx] = amount[donors]
 
         is_fraud = _apply_label_noise(rng, true_fraud, base.is_score_window, knobs.label_noise)
 
@@ -213,13 +235,13 @@ class SyntheticSource:
                 "is_fraud": is_fraud.astype(np.int8),
                 "channel": channel,
                 "mcc_group": mcc_group,
-                "account_tenure_days": base.account_tenure_days,
+                "account_tenure_days": np.clip(np.rint(account_tenure_days), 1, 3650).astype(np.int32),
                 "amount_vs_p90": amount_vs_p90.astype(np.float64),
                 "txn_velocity_1h": txn_velocity_1h.astype(np.int32),
                 "distinct_mcc_24h": distinct_mcc_24h.astype(np.int32),
-                "is_new_merchant": is_new_merchant.astype(np.int8),
-                "hour_of_day": base.hour_of_day,
-                "is_cross_border": base.is_cross_border,
+                "is_new_merchant": np.clip(np.rint(is_new_merchant), 0, 1).astype(np.int8),
+                "hour_of_day": np.clip(np.rint(hour_of_day), 0, 23).astype(np.int32),
+                "is_cross_border": np.clip(np.rint(is_cross_border), 0, 1).astype(np.int8),
                 "_seconds": base.seconds,
                 "_is_score_window": base.is_score_window,
             }
@@ -240,8 +262,6 @@ def _assign_true_fraud(
 ) -> np.ndarray:
     score_mask = np.zeros(n, dtype=bool)
     score_mask[n_train:] = True
-    n_score = int(score_mask.sum())
-    target_fraud = int(round(TARGET_FRAUD_RATE * n_score))
 
     cp_share = float((~channel_is_cnp[score_mask]).mean())
     cp_rate = TARGET_FRAUD_RATE / (cp_share + 4.0 * (1.0 - cp_share))
@@ -250,42 +270,53 @@ def _assign_true_fraud(
     logit = np.zeros(n, dtype=np.float64)
     logit[channel_is_cnp] += np.log(cnp_rate / (1.0 - cnp_rate))
     logit[~channel_is_cnp] += np.log(cp_rate / (1.0 - cp_rate))
-    logit += np.isin(mcc_idx, [3, 5]).astype(np.float64) * 1.35
-    logit += (hour_of_day <= 5).astype(np.float64) * 0.85
-    logit += (account_tenure_days < 90).astype(np.float64) * 0.65
-    logit += channel_is_cnp.astype(np.float64) * 0.45
-
-    score_logits = logit[score_mask]
-    score_probs = 1.0 / (1.0 + np.exp(-score_logits))
-    expected = float(score_probs.sum())
-    scale = np.log(
-        (target_fraud / max(n_score - target_fraud, 1))
-        / (expected / max(n_score - expected, 1))
-    )
-    score_probs = 1.0 / (1.0 + np.exp(-(score_logits + scale)))
+    logit += np.isin(mcc_idx, [3, 5]).astype(np.float64) * 1.85
+    logit += (hour_of_day <= 5).astype(np.float64) * 1.15
+    logit += (account_tenure_days < 90).astype(np.float64) * 0.95
+    logit += channel_is_cnp.astype(np.float64) * 0.55
 
     is_fraud = np.zeros(n, dtype=np.int8)
-    is_fraud[score_mask] = (rng.random(n_score) < score_probs).astype(np.int8)
+    _fill_window_fraud(rng, is_fraud, score_mask, logit, TARGET_FRAUD_RATE)
+    _fill_window_fraud(rng, is_fraud, ~score_mask, logit, TARGET_FRAUD_RATE)
+    return is_fraud
 
-    current = int(is_fraud[score_mask].sum())
-    score_indices = np.flatnonzero(score_mask)
+
+def _fill_window_fraud(
+    rng: np.random.Generator,
+    is_fraud: np.ndarray,
+    mask: np.ndarray,
+    logit: np.ndarray,
+    target_rate: float,
+) -> None:
+    indices = np.flatnonzero(mask)
+    n_window = int(indices.size)
+    if n_window == 0:
+        return
+    target_fraud = int(round(target_rate * n_window))
+    window_logit = logit[indices]
+    probs = 1.0 / (1.0 + np.exp(-window_logit))
+    expected = float(probs.sum())
+    scale = np.log(
+        (target_fraud / max(n_window - target_fraud, 1))
+        / (expected / max(n_window - expected, 1))
+    )
+    probs = 1.0 / (1.0 + np.exp(-(window_logit + scale)))
+    is_fraud[indices] = (rng.random(n_window) < probs).astype(np.int8)
+
+    current = int(is_fraud[indices].sum())
     if current < target_fraud:
         need = target_fraud - current
-        candidates = score_indices[is_fraud[score_mask] == 0]
-        weights = score_probs[is_fraud[score_mask] == 0]
-        weights /= weights.sum()
+        candidates = indices[is_fraud[indices] == 0]
+        weights = probs[is_fraud[indices] == 0]
+        weights = weights / weights.sum()
         is_fraud[rng.choice(candidates, size=need, replace=False, p=weights)] = 1
     elif current > target_fraud:
         excess = current - target_fraud
-        candidates = score_indices[is_fraud[score_mask] == 1]
-        weights = 1.0 - score_probs[is_fraud[score_mask] == 1]
+        candidates = indices[is_fraud[indices] == 1]
+        weights = 1.0 - probs[is_fraud[indices] == 1]
         weights = np.maximum(weights, 1e-12)
         weights /= weights.sum()
         is_fraud[rng.choice(candidates, size=excess, replace=False, p=weights)] = 0
-
-    train_indices = np.flatnonzero(~score_mask)
-    is_fraud[train_indices] = (rng.random(len(train_indices)) < 0.0008).astype(np.int8)
-    return is_fraud
 
 
 def _apply_label_noise(

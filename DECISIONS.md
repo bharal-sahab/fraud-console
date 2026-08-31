@@ -22,18 +22,24 @@ Where the brief was silent or in conflict, the choice and one-sentence rationale
 
 - **Python 3.10, not 3.11.** The brief names 3.11; this machine has 3.10.13 and no `uv`. A `.venv` + pinned `requirements.txt` is the brief’s fallback, and 3.10 runs the same sklearn we need.
 - **Score window is 250k rows; 90 days is the world.** §6.2 says 250k across 90 days; §5 says aggregates cover 250k. The last 20 days are sized to 250k and are what we score and serve; the first 70 days are extra history at the same rate so the temporal split and trailing features are real.
-- **Atomic segments = channel × amount band × MCC × tenure.** That partition lets a later policy resolver apply “most specific rule wins” without overlapping prefix arrays. Amount cuts: low < $25 (testing), mid $25–$200, high > $200. New = tenure < 90 days.
+- **Atomic segments default to channel × amount band (6 cells).** Eighty-four cells (channel × amount × MCC × tenure) overfit 875 fraud events in-sample. A second 6-cell grain, channel × MCC risk tier (high = gambling/digital_goods, medium = electronics/travel, low = grocery/fuel/other), was measured on the same locked scores with the same min-support-30 / train-fit / serve-measured rule. Amount band unlocked **$3,209.55 (0.71% of net)**; MCC tier unlocked **$2,358.43 (0.52% of net)**. Amount band stays the default. Dummy `mccGroup=other` / `tenureBand=established` keep the Zod segment shape so the engine and UI do not change.
+- **Feature overlap applies to every fraud row.** Iteration 2 used to mix only a random slice; the unmixed remainder kept the iteration-1 signature and sat as a 76% fraud clique at the top of the score range. Every fraud row is now mixed toward a genuine donor on the signature features, and fraud tactics are heterogeneous so they do not share one linear ray.
 - **No global prefix-array copy.** A global threshold is the sum of per-segment O(log n) lookups, which is the O(S log n) the brief asked for and keeps the artifact under 12MB.
 - **Prefix arrays are length n, inclusive.** `cumFraudCount[i]` is fraud in `scores[0]..=scores[i]` after sorting by score descending, so a binary search for the last `score >= t` is a single index lookup.
 - **Contributions use scaler-aware β.** Sklearn coefficients are on standardised features; stored contribution is `coef_j / std_j * (x_ij - mean_j)` so it matches the brief’s `β_j × (x_ij − x̄_j)` on the raw scale.
 - **Commit the generated artifact.** Vercel cannot run Python; the static export needs `public/data/dataset.json` in the repo.
 - **Zod lives in `lib/data/schema.ts`, not in `scripts/`.** The JSON contract is a data-modelling decision; the Python pipeline must emit that shape. `npm run data:build` runs the schema test after emit.
-- **Calibration is a binary search on a difficulty scalar.** The pipeline maps difficulty to `label_noise`, `feature_overlap`, and `signal_strength`, prints AUC each iteration, and stops in-band. The world is built once per run; knobs are applied on top so iterations are affordable.
+- **Calibration searches a locked candidate list at seed=42**, not a 1-D difficulty scalar. Overlap-on-all-fraud made AUC and top-band precision move in opposite directions along a single difficulty axis, so the loop tries a short list of `(label_noise, feature_overlap, signal_strength)` triples and stops at the first set that clears AUC, precision, confrontation, and score-cliff gates.
 - **Label noise preserves the 0.35% base rate.** Fraud/genuine flips are symmetric inside the score window rather than a fraction of all rows, so the rate gate does not fight the AUC gate.
 - **Pin `zod@3.24.2`.** The stack names Zod but not a major; v3 is the contract `schema.ts` is written against.
-- **CNP 2.45× vs the 4× brief target is an accepted deviation.** The generator still assigns true fraud at ~4× CNP vs CP; `feature_overlap` then reassigns channel on a slice of fraud rows, so the served artifact is 0.532% / 0.218% = 2.45×. Recalibrating to restore 4× would be a new model, which this scoring-transform change forbids.
-- **No isolated ablation of the AUC drop.** Iteration 1→2 moved `label_noise`, `feature_overlap`, and `signal_strength` together (0 / 0 / 1.0 → 0.24 / 0.44 / 0.675). The 1.0000 → 0.8827 drop is the joint effect; there is no per-knob measurement.
-- **Integer `risk_score` in [0, 999].** Clipped log-odds failed the §6.4 spread checks (213 occupied values, IQR 7, max share 8.27%), so the artifact uses percentile-rank scaling as the brief’s fallback. AUC stays 0.8827 on probability; prefix arrays store the integer score. Knobs stay locked; `--skip-calibration` avoids rediscovering them.
+- **CNP 6.59× vs the 4× brief target is an accepted deviation.** Strengthening channel / MCC / hour logits was required to keep AUC in [0.88, 0.94] after overlapping every fraud row; the served rates are 0.69% CNP / 0.10% CP.
+- **Integer `risk_score` in [0, 999].** Train-fitted clipped log-odds now clears the §6.4 spread checks (981 occupied, IQR 214, max share 0.32%). AUC is 0.8944 on probability; prefix arrays store the integer score.
+- **Calibration knobs locked at seed=42 after the overlap-all regen:** `label_noise=0.02`, `feature_overlap=0.36`, `signal_strength=1.00`. `--skip-calibration` replays these; do not rediscover.
+- **Min-support 30 training-window fraud.** A segment below that falls back to the global threshold. On this artifact all six cells meet support (train fraud 84–1115).
+- **Out-of-sample unlock is the number that matters.** Segment cuts are fit on train and scored on the serving window.
+  - channel × amount band: **$3,209.55 (0.71% of net)** — default. Train fraud per cell: CNP high 439 / low 993 / mid 1,115; CP high 84 / low 207 / mid 224. All six ≥ 30, no fallback.
+  - channel × MCC risk tier: **$2,358.43 (0.52% of net)**. Train fraud per cell: CNP high 1,387 / low 900 / medium 260; CP high 289 / low 190 / medium 36. All six ≥ 30, no fallback. Train MCC rates match the specified high tier (gambling 1.11%, digital_goods 1.14%) vs the rest (~0.17–0.20%); medium vs low are close on this artifact.
+  Both are under 1% of net value; neither is a material win. The in-sample F5 callout still uses the untouched engine.
 
 ## Phase 2
 
@@ -53,10 +59,28 @@ Where the brief was silent or in conflict, the choice and one-sentence rationale
 - **Metric labels stay sentence case.** §9.3 reserves 11px uppercase + 0.08em tracking for one eyebrow per panel; F1/F2 field labels are 12px sentence case.
 - **Full-frame slider drag (Performance panel cadence), measured.** Chromium 1440×900, 250k artifact, F3/F4 mounted, hard Decline-above drag (80 pointer moves, no 16ms pacing). rAF-to-rAF intervals (includes React commit + chart paint): **n=91, p50=8.3ms, p95=9.3ms, max=15.9ms**. Frames >16.67ms: **0**. Chrome trace `DroppedFrame` events in the recording window: **1**. `DrawFrame`=74, `BeginMainThreadFrame`=92.
 
-## Phase 4
+## Phase 5
+
+- **Reason codes never show model internals.** Copy interpolates human facts from the row; signed impact is ▲ raised / ▼ lowered risk, not a contribution magnitude or coefficient.
+- **F7 resolves the live 6-cell grain** `{channel}:{amountBand}`. That matches the serving artifact; a 4-part MCC×tenure id would not hit current overrides.
+- **Assumptions live in the store.** Editing a constant rebuilds precomputed baselines, the response curve, and segment-optimal cuts, then re-evaluates. Slider ticks stay one `evaluatePolicy`.
+- **F9 is genuine declines only** (`is_fraud === 0` and current policy `DECLINE`), capped at 25 rows in the rail, with amount / merchant category / human tenure.
+- **Approve-all for the F9 empty-state test** uses review=decline=999 because `decide` has no dedicated approve-everything path on a threshold of 1000.
+- **ID search is case-insensitive substring.** Exact-only match would reject a pasted prefix; the leakage gate still uses full IDs.
 
 - **Per-segment optimum is a single cut**, same as the global value-optimal baseline. A two-threshold grid per segment is a later search.
 - **Unlock vs best global** is `segment-optimal policy netValue − evaluateValueOptimal netValue`, computed in the engine at load, never hardcoded in the UI.
-- **On this artifact that delta is $1,981.26**, mostly from `card_not_present:high:grocery:established` ($1,173.24 of it). Best global single cut is 996.
+- **On the Phase-4 artifact that delta was $1,981.26**, mostly from `card_not_present:high:grocery:established`. That figure is obsolete after the 6-segment regen; measure unlock out-of-sample (see Phase 1).
 - **Scenarios persist policy, not metrics.** Compare re-runs `evaluatePolicy`. Compare UI is a header dropdown so the three-zone shell stays intact.
 - **Store updates must write mode and overrides**, not only the evaluation snapshot — otherwise Apply segment-optimal would evaluate a segmented policy while the table stayed in uniform.
+
+## Phase 6
+
+- **F9 population count is `current.falseDeclineCount` from the same `evaluatePolicy` snapshot as the headline strip**, not the 5,000-row sample length. The sample is fraud-oversampled; prefix arrays are the 250k window.
+- **F9 caption has no tilde.** Exact match with the headline is the gate; approximating 880 as ~880 would hide a wiring bug.
+- **Playwright skipped.** BRIEF §4 allows skipping if install would stall; the Phase 6 gate is a measured Lighthouse accessibility score on the deployed URL.
+- **Orchestrator implemented the a11y pass.** Lighthouse and deploy need a tight measure-fix loop; Composer is not in that loop.
+- **Unused left-rail Segments slot removed.** F5 lives in the workspace; a dashed placeholder that never fills is an empty state, not a control.
+- **Metric cards are buttons.** Radix tooltips only open on hover unless the trigger is focusable; keyboard users need the definitions too.
+- **Approve/decline text tokens lightened for WCAG AA on the dark surface.** Brief hex `#3E8E7E` / `#C0504A` measured 4.23:1 and 3.53:1 against `#1A1F27`; dark-theme values are now `#46A090` / `#E0726C`. Hues and light-theme tokens are unchanged. Step-up already cleared 4.5:1.
+- **Anonymous Vercel deploy.** No CLI credentials on this machine; `vercel deploy --temporary` published `https://temporary-express-copper-d0b6hll.vercel.app`. It is a public production URL that expires unless claimed.

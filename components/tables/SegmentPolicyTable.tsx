@@ -56,12 +56,14 @@ function ThresholdInput({
   maxAllowed,
   minAllowed,
   editable,
+  label,
   onCommit,
 }: {
   value: number;
   maxAllowed: number;
   minAllowed: number;
   editable: boolean;
+  label: string;
   onCommit: (value: number) => void;
 }) {
   if (!editable) {
@@ -89,8 +91,8 @@ function ThresholdInput({
           event.currentTarget.blur();
         }
       }}
-      className="w-14 border border-hairline bg-surface px-1 py-0.5 text-right font-mono text-12 tabular-nums text-text-primary outline-none focus:border-accent"
-      aria-label="Threshold"
+      className="w-14 border border-hairline bg-surface px-1 py-0.5 text-right font-mono text-12 tabular-nums text-text-primary outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
+      aria-label={label}
     />
   );
 }
@@ -221,6 +223,7 @@ export function SegmentPolicyTable({
                       minAllowed={SCORE_MIN}
                       maxAllowed={displayDecline}
                       editable={editable}
+                      label={`Review above, ${formatSegmentLabel(row.id)}`}
                       onCommit={(value) =>
                         setSegmentThresholds(row.id, value, row.declineThreshold)
                       }
@@ -232,6 +235,7 @@ export function SegmentPolicyTable({
                       minAllowed={displayReview}
                       maxAllowed={SCORE_MAX}
                       editable={editable}
+                      label={`Decline above, ${formatSegmentLabel(row.id)}`}
                       onCommit={(value) =>
                         setSegmentThresholds(row.id, row.reviewThreshold, value)
                       }

@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { DEFAULT_ASSUMPTIONS } from '@/lib/engine/assumptions';
+import { useEffect, useMemo, useState } from 'react';
+import type { Assumptions } from '@/lib/engine/assumptions';
 import { metricDelta, type PolicyMetrics } from '@/lib/engine/metrics';
 import { evaluatePolicy, type SegmentData } from '@/lib/engine/prefix';
 import { formatCurrencyFull, formatCurrencyHeadline } from '@/lib/format/currency';
@@ -31,7 +31,11 @@ type CompareRow = {
   higherIsBetter: boolean;
 };
 
-function evaluateScenario(segments: SegmentData[], scenario: SavedScenario): PolicyMetrics {
+function evaluateScenario(
+  segments: SegmentData[],
+  scenario: SavedScenario,
+  assumptions: Assumptions,
+): PolicyMetrics {
   const policy = buildPolicyFromState(
     scenario.policyName,
     scenario.reviewThreshold,
@@ -39,7 +43,7 @@ function evaluateScenario(segments: SegmentData[], scenario: SavedScenario): Pol
     scenario.policyMode,
     scenario.overrides,
   );
-  return evaluatePolicy(segments, policy, DEFAULT_ASSUMPTIONS);
+  return evaluatePolicy(segments, policy, assumptions);
 }
 
 function formatSignedCurrencyDelta(value: number): string {
@@ -125,6 +129,7 @@ function deltaClass(direction: CompareRow['deltaDirection'], higherIsBetter: boo
 
 export function CompareScenarios({ scenarios: scenariosProp, onScenariosChange }: CompareScenariosProps) {
   const segments = usePolicyStore((state) => state.segments);
+  const assumptions = usePolicyStore((state) => state.assumptions);
   const [open, setOpen] = useState(false);
   const [leftId, setLeftId] = useState('');
   const [rightId, setRightId] = useState('');
@@ -148,19 +153,34 @@ export function CompareScenarios({ scenarios: scenariosProp, onScenariosChange }
       return null;
     }
 
-    const leftMetrics = evaluateScenario(segments, leftScenario);
-    const rightMetrics = evaluateScenario(segments, rightScenario);
+    const leftMetrics = evaluateScenario(segments, leftScenario, assumptions);
+    const rightMetrics = evaluateScenario(segments, rightScenario, assumptions);
     return {
       leftScenario,
       rightScenario,
       rows: buildCompareRows(leftMetrics, rightMetrics),
     };
-  }, [segments, leftId, rightId, scenarios]);
+  }, [segments, assumptions, leftId, rightId, scenarios]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
 
   return (
     <div className="relative">
       <button
         type="button"
+        aria-expanded={open}
+        aria-controls="compare-scenarios-panel"
         onClick={() => {
           refreshScenarios();
           setOpen((previous) => !previous);
@@ -171,9 +191,14 @@ export function CompareScenarios({ scenarios: scenariosProp, onScenariosChange }
       </button>
 
       {open ? (
-        <div className="absolute right-0 top-full z-20 mt-1 w-[640px] border border-hairline bg-surface-raised p-3 shadow-none">
+        <div
+          id="compare-scenarios-panel"
+          role="dialog"
+          aria-label="Compare saved scenarios"
+          className="absolute right-0 top-full z-20 mt-1 w-[640px] max-w-[min(640px,calc(100vw-2rem))] border border-hairline bg-surface-raised p-3 shadow-none max-[1279px]:left-0 max-[1279px]:right-auto"
+        >
           {scenarios.length < 2 ? (
-            <p className="text-12 text-text-muted">
+            <p className="text-12 text-text-muted" role="status">
               Save at least two scenarios to compare policies side by side.
             </p>
           ) : (
@@ -184,7 +209,7 @@ export function CompareScenarios({ scenarios: scenariosProp, onScenariosChange }
                   <select
                     value={leftId}
                     onChange={(event) => setLeftId(event.target.value)}
-                    className="border border-hairline bg-surface px-2 py-1 font-mono text-12 text-text-primary outline-none focus:border-accent"
+                    className="border border-hairline bg-surface px-2 py-1 font-mono text-12 text-text-primary outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
                   >
                     <option value="">Select…</option>
                     {scenarios.map((scenario) => (
@@ -199,7 +224,7 @@ export function CompareScenarios({ scenarios: scenariosProp, onScenariosChange }
                   <select
                     value={rightId}
                     onChange={(event) => setRightId(event.target.value)}
-                    className="border border-hairline bg-surface px-2 py-1 font-mono text-12 text-text-primary outline-none focus:border-accent"
+                    className="border border-hairline bg-surface px-2 py-1 font-mono text-12 text-text-primary outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
                   >
                     <option value="">Select…</option>
                     {scenarios.map((scenario) => (

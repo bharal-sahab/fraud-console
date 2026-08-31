@@ -19,6 +19,10 @@ describe('dataset artifact', () => {
     }
 
     expect(parsed.data.nScore).toBe(250_000);
+    expect(parsed.data.segments).toHaveLength(6);
+    for (const segment of parsed.data.segments) {
+      expect(segment.id.split(':')).toHaveLength(2);
+    }
     expect(parsed.data.nDetail).toBe(5_000);
     expect(parsed.data.model.auc).toBeGreaterThanOrEqual(0.88);
     expect(parsed.data.model.auc).toBeLessThanOrEqual(0.94);

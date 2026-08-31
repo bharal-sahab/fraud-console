@@ -1,9 +1,12 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { AssumptionsPanel } from '@/components/controls/AssumptionsPanel';
 import { PolicyControls } from '@/components/controls/ThresholdSlider';
 import { MoneyBridge } from '@/components/charts/MoneyBridge';
 import { ResponseCurve } from '@/components/charts/ResponseCurve';
+import { DeclinedCustomerSample } from '@/components/inspect/DeclinedCustomerSample';
+import { TransactionInspector } from '@/components/inspect/TransactionInspector';
 import { HeadlineStrip } from '@/components/metrics/HeadlineStrip';
 import { loadDataset, DatasetLoadError } from '@/lib/data/loader';
 import type { BaselineKind } from '@/lib/engine/baselines';
@@ -60,12 +63,24 @@ function ChartFrame({ children, minHeight }: { children: ReactNode; minHeight: n
   );
 }
 
+function StatusCopy({ children, alert = false }: { children: string; alert?: boolean }) {
+  return (
+    <p
+      className={`text-12 ${alert ? 'text-decline' : 'text-text-muted'}`}
+      role={alert ? 'alert' : 'status'}
+    >
+      {children}
+    </p>
+  );
+}
+
 export function PolicyConsole() {
   const [loadState, setLoadState] = useState<
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' }
   >({ status: 'loading' });
+  const [selectedTransactionId, setSelectedTransactionId] = useState<string | null>(null);
 
-  const initializeSegments = usePolicyStore((state) => state.initializeSegments);
+  const initializeDataset = usePolicyStore((state) => state.initializeDataset);
   const reviewThreshold = usePolicyStore((state) => state.reviewThreshold);
   const declineThreshold = usePolicyStore((state) => state.declineThreshold);
   const baselineKind = usePolicyStore((state) => state.baselineKind);
@@ -108,9 +123,9 @@ export function PolicyConsole() {
 
     async function load() {
       try {
-        const segments = await loadDataset();
+        const dataset = await loadDataset();
         if (!cancelled) {
-          initializeSegments(segments);
+          initializeDataset(dataset.segments, dataset.detail);
           setLoadState({ status: 'ready' });
         }
       } catch (error) {
@@ -136,7 +151,7 @@ export function PolicyConsole() {
     return () => {
       cancelled = true;
     };
-  }, [initializeSegments]);
+  }, [initializeDataset]);
 
   const baselineSelector = (
     <label className="flex items-center gap-2 text-12 text-text-primary">
@@ -144,7 +159,7 @@ export function PolicyConsole() {
       <select
         value={baselineKind}
         onChange={(event) => setBaselineKind(event.target.value as BaselineKind)}
-        className="border border-hairline bg-surface-raised px-2 py-1 font-mono text-12 text-text-primary outline-none focus:border-accent"
+        className="border border-hairline bg-surface-raised px-2 py-1 font-mono text-12 text-text-primary outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
         aria-label="Baseline selector"
       >
         {BASELINE_OPTIONS.map((option) => (
@@ -172,7 +187,7 @@ export function PolicyConsole() {
         type="text"
         value={policyName}
         onChange={(event) => setPolicyName(event.target.value)}
-        className="w-40 border border-hairline bg-surface-raised px-2 py-1 text-12 text-text-primary outline-none focus:border-accent"
+        className="w-40 border border-hairline bg-surface-raised px-2 py-1 text-12 text-text-primary outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
         aria-label="Policy name"
       />
     </label>
@@ -181,12 +196,19 @@ export function PolicyConsole() {
   if (loadState.status === 'loading') {
     return (
       <AppShell
+        busy
         policyName={policyNameInput}
         baselineSelector={baselineSelector}
         saveScenario={<SaveScenario />}
         compareScenarios={<CompareScenarios />}
-        policyControls={<p className="text-12 text-text-muted">Loading dataset…</p>}
-        headlineMetrics={<p className="text-12 text-text-muted">Loading metrics…</p>}
+        policyControls={<StatusCopy>Loading dataset…</StatusCopy>}
+        assumptions={<StatusCopy>Assumptions unavailable until the dataset loads.</StatusCopy>}
+        headlineMetrics={<StatusCopy>Loading metrics…</StatusCopy>}
+        moneyBridge={<StatusCopy>The money bridge will appear when the dataset loads.</StatusCopy>}
+        responseCurve={<StatusCopy>The threshold response will appear when the dataset loads.</StatusCopy>}
+        segmentPolicyTable={<StatusCopy>Segment policy unavailable until the dataset loads.</StatusCopy>}
+        transactionInspector={<StatusCopy>Transaction inspector unavailable until the dataset loads.</StatusCopy>}
+        declinedCustomerSample={<StatusCopy>Declined customer sample unavailable until the dataset loads.</StatusCopy>}
       />
     );
   }
@@ -198,16 +220,14 @@ export function PolicyConsole() {
         baselineSelector={baselineSelector}
         saveScenario={<SaveScenario />}
         compareScenarios={<CompareScenarios />}
-        policyControls={
-          <p className="text-12 text-decline" role="alert">
-            {loadState.message}
-          </p>
-        }
-        headlineMetrics={
-          <p className="text-12 text-text-muted" role="alert">
-            Metrics unavailable until the dataset loads successfully.
-          </p>
-        }
+        policyControls={<StatusCopy alert>{loadState.message}</StatusCopy>}
+        assumptions={<StatusCopy alert>Assumptions unavailable. Reload after rebuilding the dataset.</StatusCopy>}
+        headlineMetrics={<StatusCopy alert>Metrics unavailable until the dataset loads successfully.</StatusCopy>}
+        moneyBridge={<StatusCopy alert>The money bridge cannot render without the dataset.</StatusCopy>}
+        responseCurve={<StatusCopy alert>The threshold response cannot render without the dataset.</StatusCopy>}
+        segmentPolicyTable={<StatusCopy alert>Segment policy cannot render without the dataset.</StatusCopy>}
+        transactionInspector={<StatusCopy alert>Transaction inspector cannot render without the dataset.</StatusCopy>}
+        declinedCustomerSample={<StatusCopy alert>Declined customer sample cannot render without the dataset.</StatusCopy>}
       />
     );
   }
@@ -222,11 +242,19 @@ export function PolicyConsole() {
   ) {
     return (
       <AppShell
+        busy
         policyName={policyNameInput}
         baselineSelector={baselineSelector}
         saveScenario={<SaveScenario />}
         compareScenarios={<CompareScenarios />}
-        policyControls={<p className="text-12 text-text-muted">Initializing policy…</p>}
+        policyControls={<StatusCopy>Initializing policy…</StatusCopy>}
+        assumptions={<StatusCopy>Initializing assumptions…</StatusCopy>}
+        headlineMetrics={<StatusCopy>Initializing metrics…</StatusCopy>}
+        moneyBridge={<StatusCopy>Initializing the money bridge…</StatusCopy>}
+        responseCurve={<StatusCopy>Initializing the threshold response…</StatusCopy>}
+        segmentPolicyTable={<StatusCopy>Initializing segment policy…</StatusCopy>}
+        transactionInspector={<StatusCopy>Initializing transaction inspector…</StatusCopy>}
+        declinedCustomerSample={<StatusCopy>Initializing declined customer sample…</StatusCopy>}
       />
     );
   }
@@ -246,6 +274,7 @@ export function PolicyConsole() {
           onDeclineChange={setDeclineThreshold}
         />
       }
+      assumptions={<AssumptionsPanel />}
       headlineMetrics={<HeadlineStrip metrics={current} delta={delta} />}
       moneyBridge={
         <ChartFrame minHeight={240}>
@@ -257,7 +286,9 @@ export function PolicyConsole() {
                 width={bridgeContainer.size.width}
                 height={Math.max(240, bridgeContainer.size.height)}
               />
-            ) : null}
+            ) : (
+              <StatusCopy>Measuring chart size…</StatusCopy>
+            )}
           </div>
         </ChartFrame>
       }
@@ -272,7 +303,9 @@ export function PolicyConsole() {
                 width={curveContainer.size.width}
                 height={Math.max(220, curveContainer.size.height)}
               />
-            ) : null}
+            ) : (
+              <StatusCopy>Measuring chart size…</StatusCopy>
+            )}
           </div>
         </ChartFrame>
       }
@@ -284,6 +317,18 @@ export function PolicyConsole() {
           declineThreshold={declineThreshold}
           segmentationUnlock={precomputed.segmentationUnlock}
           uniformAtSlidersDelta={uniformAtSlidersDelta}
+        />
+      }
+      transactionInspector={
+        <TransactionInspector
+          selectedTransactionId={selectedTransactionId}
+          onSelectTransaction={setSelectedTransactionId}
+        />
+      }
+      declinedCustomerSample={
+        <DeclinedCustomerSample
+          onSelectTransaction={setSelectedTransactionId}
+          falseDeclineCount={current.falseDeclineCount}
         />
       }
     />

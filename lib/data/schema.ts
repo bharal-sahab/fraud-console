@@ -143,4 +143,5 @@ export const datasetSchema = z
 
 export type Dataset = z.infer<typeof datasetSchema>;
 export type SegmentArrays = z.infer<typeof segmentSchema>;
+export type DetailSample = z.infer<typeof detailSchema>;
 export type ModelCard = z.infer<typeof modelCardSchema>;

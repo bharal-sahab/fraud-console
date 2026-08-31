@@ -14,7 +14,7 @@ const SEGMENT_B = buildSegmentFromRows('card_not_present:high:digital_goods:new'
 
 describe('policyStore segmentation', () => {
   it('applySegmentOptimal persists segmented mode and overrides', () => {
-    usePolicyStore.getState().initializeSegments([SEGMENT_A, SEGMENT_B]);
+    usePolicyStore.getState().initializeDataset([SEGMENT_A, SEGMENT_B], []);
     usePolicyStore.getState().applySegmentOptimal();
 
     const state = usePolicyStore.getState();
@@ -23,7 +23,7 @@ describe('policyStore segmentation', () => {
   });
 
   it('setSegmentThresholds writes an override and switches to segmented', () => {
-    usePolicyStore.getState().initializeSegments([SEGMENT_A, SEGMENT_B]);
+    usePolicyStore.getState().initializeDataset([SEGMENT_A, SEGMENT_B], []);
     usePolicyStore.getState().setSegmentThresholds(SEGMENT_B.id, 200, 200);
 
     const state = usePolicyStore.getState();

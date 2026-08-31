@@ -75,7 +75,9 @@ describe('SegmentPolicyTable', () => {
       />,
     );
 
-    const declineInput = screen.getAllByLabelText('Threshold')[1];
+    const declineInput = screen.getByLabelText(
+      'Decline above, Card present, Mid amount, Grocery, Established account',
+    );
     fireEvent.change(declineInput, { target: { value: '650' } });
     fireEvent.blur(declineInput);
 

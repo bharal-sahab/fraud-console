@@ -47,8 +47,9 @@ function MetricCard({
     <Tooltip.Provider delayDuration={200}>
       <Tooltip.Root>
         <Tooltip.Trigger asChild>
-          <div
-            className={`flex min-w-0 flex-1 flex-col gap-0.5 border border-hairline bg-surface px-3 py-2 ${emphasize ? 'border-l-2 border-l-decline' : ''}`}
+          <button
+            type="button"
+            className={`flex min-w-0 flex-1 flex-col gap-0.5 border border-hairline bg-surface px-3 py-2 text-left ${emphasize ? 'border-l-2 border-l-decline' : ''}`}
           >
             <p className="text-12 text-text-muted">{label}</p>
             <p className={`font-mono tabular-nums ${emphasize ? 'text-20' : 'text-16'} text-text-primary`}>
@@ -58,7 +59,7 @@ function MetricCard({
               <p className="font-mono text-12 tabular-nums text-text-muted">{subValue}</p>
             ) : null}
             <p className={`font-mono text-12 tabular-nums ${deltaColor}`}>{deltaText}</p>
-          </div>
+          </button>
         </Tooltip.Trigger>
         <Tooltip.Portal>
           <Tooltip.Content
@@ -85,7 +86,7 @@ function formatSignedCurrencyDelta(value: number): string {
 
 export function HeadlineStrip({ metrics, delta }: HeadlineStripProps) {
   return (
-    <div className="grid grid-cols-5 gap-2">
+    <div className="grid grid-cols-5 gap-2 max-[1279px]:grid-cols-2 max-[640px]:grid-cols-1">
       <MetricCard
         label="Net policy value"
         value={formatCurrencyHeadline(metrics.netValue)}

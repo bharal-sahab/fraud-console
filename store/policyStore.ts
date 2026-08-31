@@ -1,5 +1,9 @@
 import { create } from 'zustand';
-import { DEFAULT_ASSUMPTIONS } from '@/lib/engine/assumptions';
+import type { DetailTransaction } from '@/lib/data/detailRow';
+import {
+  DEFAULT_ASSUMPTIONS,
+  type Assumptions,
+} from '@/lib/engine/assumptions';
 import {
   evaluateNoControls,
   evaluateNaiveBaseline,
@@ -54,8 +58,12 @@ export type WaterfallStepCounts = {
   netTotal: number;
 };
 
+export type AssumptionKey = keyof Assumptions;
+
 export type PolicyStoreState = {
   segments: SegmentData[] | null;
+  detail: DetailTransaction[] | null;
+  assumptions: Assumptions;
   precomputed: PrecomputedEvaluations | null;
   policyName: string;
   reviewThreshold: number;
@@ -70,7 +78,7 @@ export type PolicyStoreState = {
   segmentRows: SegmentPolicyRow[] | null;
   waterfall: WaterfallStep[] | null;
   waterfallCounts: WaterfallStepCounts | null;
-  initializeSegments: (segments: SegmentData[]) => void;
+  initializeDataset: (segments: SegmentData[], detail: DetailTransaction[]) => void;
   setPolicyName: (name: string) => void;
   setReviewThreshold: (value: number) => void;
   setDeclineThreshold: (value: number) => void;
@@ -79,10 +87,25 @@ export type PolicyStoreState = {
   setSegmentThresholds: (segmentId: string, review: number, decline: number) => void;
   clearSegmentOverride: (segmentId: string) => void;
   applySegmentOptimal: () => void;
+  setAssumption: (key: AssumptionKey, value: number) => void;
+  resetAssumption: (key: AssumptionKey) => void;
+  resetAssumptions: () => void;
 };
 
 function clampThreshold(value: number): number {
   return Math.min(SCORE_MAX, Math.max(SCORE_MIN, Math.round(value)));
+}
+
+export function clampAssumptionValue(key: AssumptionKey, value: number): number {
+  const rateKeys: AssumptionKey[] = [
+    'interchangeRate',
+    'stepUpCompletionLegit',
+    'stepUpCompletionFraud',
+  ];
+  if (rateKeys.includes(key)) {
+    return Math.min(1, Math.max(0.0001, value));
+  }
+  return Math.max(0, value);
 }
 
 export function buildPolicyFromState(
@@ -113,16 +136,16 @@ export function buildPolicyFromState(
   return { name: policyName, rules };
 }
 
-function buildPrecomputed(segments: SegmentData[]): PrecomputedEvaluations {
-  const noControls = evaluateNoControls(segments, DEFAULT_ASSUMPTIONS);
-  const naive = evaluateNaiveBaseline(segments, DEFAULT_ASSUMPTIONS);
-  const optimal = evaluateValueOptimal(segments, DEFAULT_ASSUMPTIONS);
-  const unlock = segmentationUnlock(segments, DEFAULT_ASSUMPTIONS);
-  const cuts = segmentOptimalCuts(segments, DEFAULT_ASSUMPTIONS);
+function buildPrecomputed(segments: SegmentData[], assumptions: Assumptions): PrecomputedEvaluations {
+  const noControls = evaluateNoControls(segments, assumptions);
+  const naive = evaluateNaiveBaseline(segments, assumptions);
+  const optimal = evaluateValueOptimal(segments, assumptions);
+  const unlock = segmentationUnlock(segments, assumptions);
+  const cuts = segmentOptimalCuts(segments, assumptions);
 
   const responseCurve: ResponseCurvePoint[] = [];
   for (let threshold = SCORE_MIN; threshold <= SCORE_MAX; threshold += 1) {
-    const metrics = evaluatePolicy(segments, singleCutPolicy(threshold), DEFAULT_ASSUMPTIONS);
+    const metrics = evaluatePolicy(segments, singleCutPolicy(threshold), assumptions);
     responseCurve.push({
       threshold,
       netValue: metrics.netValue,
@@ -203,6 +226,7 @@ type PolicyEvaluationSnapshot = Pick<
 function evaluateAndCommit(
   segments: SegmentData[],
   precomputed: PrecomputedEvaluations,
+  assumptions: Assumptions,
   policyName: string,
   reviewThreshold: number,
   declineThreshold: number,
@@ -214,17 +238,17 @@ function evaluateAndCommit(
   const decline = clampThreshold(Math.max(declineThreshold, review));
 
   const policy = buildPolicyFromState(policyName, review, decline, policyMode, overrides);
-  const current = evaluatePolicy(segments, policy, DEFAULT_ASSUMPTIONS);
+  const current = evaluatePolicy(segments, policy, assumptions);
 
   const uniformPolicy = globalRulePolicy(policyName, review, decline);
-  const uniformAtSliders = evaluatePolicy(segments, uniformPolicy, DEFAULT_ASSUMPTIONS);
+  const uniformAtSliders = evaluatePolicy(segments, uniformPolicy, assumptions);
   const uniformAtSlidersDelta = metricDelta(current, uniformAtSliders);
 
   const baseline = selectedBaselineMetrics(baselineKind, precomputed, current);
   const delta = metricDelta(current, baseline);
   const waterfall = computeWaterfall(precomputed.noControls.netValue, current);
   const waterfallCounts = buildWaterfallCounts(precomputed.noControls, current);
-  const segmentRows = segmentPolicyRows(segments, policy, DEFAULT_ASSUMPTIONS);
+  const segmentRows = segmentPolicyRows(segments, policy, assumptions);
 
   return {
     reviewThreshold: review,
@@ -250,7 +274,7 @@ function runPolicyUpdate(
   > = {},
 ): void {
   const state = get();
-  const { segments, precomputed, baselineKind } = state;
+  const { segments, precomputed, baselineKind, assumptions } = state;
   if (segments === null || precomputed === null) {
     if (Object.keys(partial).length > 0) {
       set(partial);
@@ -276,6 +300,7 @@ function runPolicyUpdate(
     ...evaluateAndCommit(
       segments,
       precomputed,
+      assumptions,
       next.policyName,
       next.reviewThreshold,
       next.declineThreshold,
@@ -289,8 +314,41 @@ function runPolicyUpdate(
   });
 }
 
+function rebuildWithAssumptions(
+  set: (partial: Partial<PolicyStoreState>) => void,
+  get: () => PolicyStoreState,
+  assumptions: Assumptions,
+): void {
+  const state = get();
+  if (state.segments === null) {
+    set({ assumptions });
+    return;
+  }
+
+  const precomputed = buildPrecomputed(state.segments, assumptions);
+  const evaluation = evaluateAndCommit(
+    state.segments,
+    precomputed,
+    assumptions,
+    state.policyName,
+    state.reviewThreshold,
+    state.declineThreshold,
+    state.policyMode,
+    state.overrides,
+    state.baselineKind,
+  );
+
+  set({
+    assumptions,
+    precomputed,
+    ...evaluation,
+  });
+}
+
 export const usePolicyStore = create<PolicyStoreState>((set, get) => ({
   segments: null,
+  detail: null,
+  assumptions: DEFAULT_ASSUMPTIONS,
   precomputed: null,
   policyName: 'Current policy',
   reviewThreshold: 400,
@@ -306,11 +364,13 @@ export const usePolicyStore = create<PolicyStoreState>((set, get) => ({
   waterfall: null,
   waterfallCounts: null,
 
-  initializeSegments: (segments) => {
-    const precomputed = buildPrecomputed(segments);
+  initializeDataset: (segments, detail) => {
+    const assumptions = DEFAULT_ASSUMPTIONS;
+    const precomputed = buildPrecomputed(segments, assumptions);
     const initial = evaluateAndCommit(
       segments,
       precomputed,
+      assumptions,
       'Current policy',
       400,
       700,
@@ -320,6 +380,8 @@ export const usePolicyStore = create<PolicyStoreState>((set, get) => ({
     );
     set({
       segments,
+      detail,
+      assumptions,
       precomputed,
       policyName: 'Current policy',
       policyMode: 'uniform',
@@ -398,6 +460,21 @@ export const usePolicyStore = create<PolicyStoreState>((set, get) => ({
 
     runPolicyUpdate(set, get, { overrides, policyMode: 'segmented' });
   },
+
+  setAssumption: (key, value) => {
+    const clamped = clampAssumptionValue(key, value);
+    const assumptions = { ...get().assumptions, [key]: clamped };
+    rebuildWithAssumptions(set, get, assumptions);
+  },
+
+  resetAssumption: (key) => {
+    const assumptions = { ...get().assumptions, [key]: DEFAULT_ASSUMPTIONS[key] };
+    rebuildWithAssumptions(set, get, assumptions);
+  },
+
+  resetAssumptions: () => {
+    rebuildWithAssumptions(set, get, DEFAULT_ASSUMPTIONS);
+  },
 }));
 
 /** Test-only helper to evaluate policy without React. */
@@ -407,9 +484,10 @@ export function evaluateForTest(
   declineThreshold: number,
   policyMode: PolicyMode = 'uniform',
   overrides: Record<string, SegmentThresholdOverride> = {},
+  assumptions: Assumptions = DEFAULT_ASSUMPTIONS,
 ): PolicyMetrics {
   const policy = buildPolicyFromState('test', reviewThreshold, declineThreshold, policyMode, overrides);
-  return evaluatePolicy(segments, policy, DEFAULT_ASSUMPTIONS);
+  return evaluatePolicy(segments, policy, assumptions);
 }
 
 /** Test-only helper mirroring store clamp rules. */
@@ -420,4 +498,9 @@ export function clampReviewDecline(
   const review = clampThreshold(Math.min(reviewThreshold, declineThreshold));
   const decline = clampThreshold(Math.max(declineThreshold, review));
   return { reviewThreshold: review, declineThreshold: decline };
+}
+
+/** @deprecated Use initializeDataset */
+export function initializeSegmentsForTest(segments: SegmentData[]): void {
+  usePolicyStore.getState().initializeDataset(segments, []);
 }
